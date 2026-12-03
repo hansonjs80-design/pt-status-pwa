@@ -241,6 +241,11 @@ class PTTableView {
       const { rowIdx, colKey } = this.activeCell;
       const cell = this.elTableBody.querySelector(`[data-row="${rowIdx}"][data-col="${colKey}"]`);
       if (cell) this.startInlineEdit(rowIdx, colKey, cell, true);
+    } else if (this.activeCell?.colKey === "gender" &&
+        !(this.isSearchDialogOpen?.() ?? (this.elSearchPromptModal?.style?.display === 'flex')) &&
+        !this.isBlockingModalOpen?.() &&
+        typeof document !== "undefined" && (!document.activeElement || document.activeElement === document.body)) {
+      this.elSheetContainer?.focus?.({ preventScroll: true });
     }
     if (this.genderPickerState) {
       const liveCell = this.elTableBody.querySelector(`[data-row="${this.genderPickerState.rowIdx}"][data-col="gender"]`);

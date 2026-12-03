@@ -430,6 +430,7 @@ class PTCellEditor {
     input.focus({ preventScroll: true });
     for (const event of ["click", "keyup", "select", "scroll"]) input.addEventListener(event, e => {
       if (event === "keyup") {
+        this.releaseEditorNavigationKey?.(e);
         if (input._imeAutocompleteNavHandoff) {
           const rawNav = ["Process", "Unidentified"].includes(e.key) && e.code ? e.code : (e.key || e.code);
           if (!rawNav || ["Process", "Unidentified"].includes(rawNav) || rawNav === input._imeAutocompleteNavHandoff.key) {

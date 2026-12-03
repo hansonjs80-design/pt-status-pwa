@@ -1553,6 +1553,214 @@ test('autocomplete ArrowDown/ArrowUp in part, prescription, extra, writer, memo,
   }
 });
 
+test('entering gender character always allows immediate ArrowLeft and ArrowRight navigation even when previous editor keyup was dropped or range drifted', () => {
+  let now = 30000;
+  class FakeDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+
+  const doc = {
+    activeElement: null,
+    documentElement: { classList: { contains: () => false } },
+    hasFocus: () => true,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.body = makeElement('body', doc);
+  doc.body.isConnected = true;
+  doc.createElement = tag => {
+    const el = makeElement(tag, doc);
+    el.setAttribute = () => {};
+    el.scrollIntoView = () => {};
+    el.blur = () => {
+      if (doc.activeElement === el) doc.activeElement = doc.body;
+      el.dispatchEvent({ type: 'blur' });
+    };
+    return el;
+  };
+
+  const cols = ['no', 'gender', 'chartNo', 'name'];
+  const rows = [
+    { no: '', gender: '', chartNo: '', name: '' },
+    { no: '', gender: '', chartNo: '', name: '' },
+  ];
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  const cells = [{}, {}];
+  for (let r = 0; r < rows.length; r++) {
+    const tr = makeElement('tr', doc);
+    tr.dataset = { rowIdx: String(r) };
+    sheet.appendChild(tr);
+    for (let c = 0; c < cols.length; c++) {
+      const col = cols[c];
+      const td = makeElement('td', doc);
+      td.className = 'excel-cell';
+      td.dataset = { row: String(r), col, colIdx: String(c), colLetter: ['A', 'B', 'C', 'D'][c], excelRow: String(r + 1) };
+      td.scrollIntoView = () => {};
+      td.closest = sel => sel === 'tr' ? tr : (sel === '.excel-cell' ? td : null);
+      tr.appendChild(td);
+      cells[r][col] = td;
+    }
+  }
+  sheet.querySelector = sel => {
+    const m = sel.match(/\[data-row="(\d+)"\]\[data-col="(\w+)"\]( input)?/);
+    if (!m) return null;
+    const cell = cells[Number(m[1])]?.[m[2]] || null;
+    return m[3] ? cell?.querySelector('input') || null : cell;
+  };
+  doc.querySelector = sel => {
+    const m = sel.match(/\.excel-cell\[data-row="(\d+)"\]\[data-col="(\w+)"\]/);
+    if (m) return cells[Number(m[1])]?.[m[2]] || null;
+    return null;
+  };
+
+  const context = vm.createContext({
+    window: { addEventListener() {}, removeEventListener() {}, getSelection: () => ({ removeAllRanges() {} }), innerWidth: 1200, innerHeight: 800 },
+    document: doc,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    getComputedStyle: () => ({ font: '14px sans-serif', fontSize: '14px', paddingLeft: '6px', letterSpacing: 'normal', color: 'rgb(17, 17, 17)', textAlign: 'left' }),
+    setTimeout: () => 0,
+    clearTimeout() {},
+    Date: FakeDate,
+    KeyboardEvent: class KeyboardEvent {
+      constructor(type, init = {}) { Object.assign(this, { type, defaultPrevented: false }, init); }
+      preventDefault() { this.defaultPrevented = true; }
+      stopPropagation() {}
+      stopImmediatePropagation() {}
+    },
+    Event: class Event { constructor(type, init = {}) { Object.assign(this, { type }, init); } },
+  });
+  vm.runInContext(source + '\nglobalThis.App = PTApp;', context);
+  const app = Object.create(context.App.prototype);
+  Object.assign(app, {
+    currentDate: '2026-12-03',
+    dataStore: { '2026-12-03': rows },
+    cloudSearchHistory: {},
+    activeCell: { rowIdx: 0, colKey: 'no' },
+    elTableBody: sheet,
+    elSheetContainer: sheet,
+    elFormulaInput: { value: '' },
+    elSearchInput: { value: '' },
+    elCellAddress: { textContent: '' },
+    elSelectedCellCoords: { textContent: '' },
+    getCurrentRows: () => rows,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    hideContextMenu() {},
+    updateHistoryDestinationHighlight() {},
+    ensureCurrentCellVisible() {},
+    updateFontColorIndicator() {},
+    updateBackgroundColorIndicator() {},
+    updateUnderlineIndicator() {},
+    loadSearchHistory: async () => {},
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    applyCellFormatting() {},
+    renderColoredText(el, r, k) { el.textContent = r[k] || ''; },
+    refreshNewPatientRows() {},
+    cancelSheetPointerInteraction() { this.isSelectingRange = false; },
+  });
+
+  const fireGlobalKey = (props) => {
+    const ev = {
+      target: doc.activeElement || sheet,
+      key: '',
+      code: '',
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      ...props,
+    };
+    app.handleGlobalKeyDown(ev);
+    return ev;
+  };
+
+  // Case 1: Enter '1' in `no` -> press ArrowRight (detached <input> drops keyup on document!)
+  // -> immediately type 'f' ('ㄹ') on `gender` within 40ms -> press ArrowRight within 40ms
+  app.selectCell(0, 'no', cells[0].no, true);
+  const noInput = cells[0].no.querySelector('input');
+  noInput.value = '1';
+  noInput.setSelectionRange(1, 1);
+  noInput._lastCompositionEndAt = now - 20;
+  noInput.dispatchEvent({ type: 'keydown', key: 'ArrowRight', code: 'ArrowRight', isComposing: false });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'gender' });
+  // Simulate dropped keyup on document; user types 'ㄹ' 40ms later and ArrowRight 40ms after that
+  now += 40;
+  fireGlobalKey({ key: 'ㄹ', code: 'KeyF' });
+  assert.equal(rows[0].gender, 'F');
+  now += 40;
+  fireGlobalKey({ key: 'ArrowRight', code: 'ArrowRight' });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'chartNo' },
+    'ArrowRight must immediately move from gender to chartNo after entering F');
+
+  // Case 2: Enter '102' in `chartNo` -> press ArrowLeft (detached <input> drops keyup, leaving presetLeftKeyHeld!)
+  // -> type 'm' on `gender` -> press ArrowLeft even 50ms or 1500ms later
+  now += 300;
+  app.selectCell(0, 'chartNo', cells[0].chartNo, true);
+  const chartInput = cells[0].chartNo.querySelector('input');
+  chartInput.value = '102';
+  chartInput.setSelectionRange(3, 3);
+  chartInput.dispatchEvent({ type: 'keydown', key: 'ArrowLeft', code: 'ArrowLeft', isComposing: false });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'gender' });
+  assert.equal(app.presetLeftKeyHeld, true, 'presetLeftKeyHeld was armed by ArrowLeft editor exit');
+  // Without any ArrowLeft keyup on document, type 'm' in gender cell
+  now += 50;
+  fireGlobalKey({ key: 'm', code: 'KeyM' });
+  assert.equal(rows[0].gender, 'M');
+  assert.equal(app.presetLeftKeyHeld, false, 'typing in gender must clear stuck presetLeftKeyHeld');
+  now += 50;
+  fireGlobalKey({ key: 'ArrowLeft', code: 'ArrowLeft' });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'no' },
+    'ArrowLeft must immediately move from gender to no after entering M');
+
+  // Case 3: Even without typing in gender, if ArrowLeft keyup was dropped on editor exit,
+  // a fresh non-repeat ArrowLeft after 250ms must not stay permanently stuck
+  now += 300;
+  app.selectCell(0, 'chartNo', cells[0].chartNo, true);
+  const chartInput2 = cells[0].chartNo.querySelector('input');
+  chartInput2.value = '103';
+  chartInput2.setSelectionRange(3, 3);
+  chartInput2.dispatchEvent({ type: 'keydown', key: 'ArrowLeft', code: 'ArrowLeft', isComposing: false });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'gender' });
+  now += 250;
+  fireGlobalKey({ key: 'ArrowLeft', code: 'ArrowLeft', repeat: false });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'no' },
+    'expired presetLeftKeyHeld must not block deliberate non-repeat ArrowLeft');
+
+  // Case 4: Accidental 2-column selectedRange when clicking gender (brushing no or chartNo)
+  // -> typing 'f' collapses selectedRange to gender so first ArrowRight / ArrowLeft moves to adjacent cell
+  app.selectCell(0, 'gender', cells[0].gender, false);
+  app.selectedRange = { minRow: 0, maxRow: 0, minCol: 0, maxCol: 1 };
+  app.isSelectingRange = true;
+  fireGlobalKey({ key: 'f', code: 'KeyF' });
+  assert.equal(app.isSelectingRange, false);
+  assert.deepEqual({ ...app.selectedRange }, { minRow: 0, maxRow: 0, minCol: 1, maxCol: 1 });
+  fireGlobalKey({ key: 'ArrowRight', code: 'ArrowRight' });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'chartNo' },
+    'ArrowRight must move to chartNo instead of collapsing onto gender');
+
+  app.selectCell(0, 'gender', cells[0].gender, false);
+  app.selectedRange = { minRow: 0, maxRow: 0, minCol: 1, maxCol: 2 };
+  fireGlobalKey({ key: 'ㅡ', code: 'KeyM' });
+  assert.equal(rows[0].gender, 'M');
+  fireGlobalKey({ key: 'ArrowLeft', code: 'ArrowLeft' });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'no' },
+    'ArrowLeft must move to no instead of collapsing onto gender');
+});
+
+
 
 
 

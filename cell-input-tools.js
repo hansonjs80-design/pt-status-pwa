@@ -159,6 +159,7 @@ class PTCellInputTools {
     };
     if (key === "ArrowLeft") {
       this.presetLeftKeyHeld = true;
+      this._presetLeftKeyHeldUntil = now + 220;
       this.leftEditHandoffUntil = now + 100;
     }
   }
@@ -167,6 +168,7 @@ class PTCellInputTools {
     if (!event) return;
     if (event.key === "ArrowLeft" || event.code === "ArrowLeft") {
       this.presetLeftKeyHeld = false;
+      this._presetLeftKeyHeldUntil = 0;
     }
     if (!this._editorExitKeyHeld) return;
     const rawName = ["Process", "Unidentified"].includes(event.key) && event.code
@@ -181,10 +183,33 @@ class PTCellInputTools {
 
   clearEditorNavigationHandoff() {
     this.presetLeftKeyHeld = false;
+    this._presetLeftKeyHeldUntil = 0;
     this.leftEditHandoffUntil = 0;
     this._editorExitKeyHeld = null;
     this._editorExitKeyHeldUntil = 0;
     this._imeExitHandoff = null;
+  }
+
+  releaseNonMatchingNavigationHandoff(event) {
+    if (!event || event.ctrlKey || event.metaKey || event.altKey) return;
+    const rawName = ["Process", "Unidentified"].includes(event.key) && event.code
+      ? event.code : (event.key || event.code || "");
+    const keyCodeName = rawName === "NumpadEnter" || event.code === "NumpadEnter" ? "Enter" : rawName;
+    if (!keyCodeName || ["Process", "Unidentified", "Shift", "Control", "Alt", "Meta", "CapsLock", "HangulMode", "Lang1"].includes(keyCodeName)) {
+      return;
+    }
+    if (keyCodeName !== "ArrowLeft" && event.code !== "ArrowLeft") {
+      this.presetLeftKeyHeld = false;
+      this._presetLeftKeyHeldUntil = 0;
+      this.leftEditHandoffUntil = 0;
+    }
+    if (this._editorExitKeyHeld && keyCodeName !== this._editorExitKeyHeld && event.code !== this._editorExitKeyHeld) {
+      this._editorExitKeyHeld = null;
+      this._editorExitKeyHeldUntil = 0;
+    }
+    if (this._imeExitHandoff && keyCodeName !== this._imeExitHandoff.key && event.code !== this._imeExitHandoff.key) {
+      this._imeExitHandoff = null;
+    }
   }
 
   consumeImeNavigationReplay(event) {
@@ -249,6 +274,10 @@ class PTCellInputTools {
     // Some IMEs replay a plain ArrowLeft (without Process/229 or repeat) after
     // composition commits and keyup. It still belongs to the editor handoff.
     const replay = Date.now() < (this.leftEditHandoffUntil || 0);
+    if (this.presetLeftKeyHeld && !event.repeat && this._presetLeftKeyHeldUntil && Date.now() >= this._presetLeftKeyHeldUntil) {
+      this.presetLeftKeyHeld = false;
+      this._presetLeftKeyHeldUntil = 0;
+    }
     if (!this.presetLeftKeyHeld && !inherited && !replay) return false;
     event.preventDefault(); event.stopImmediatePropagation?.(); event.stopPropagation(); return true;
   }

@@ -247,9 +247,15 @@ class PTCellPickers {
       itemEl.setAttribute("aria-selected", String(index === this.genderPickerState.selectedIndex));
       itemEl.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.setGenderValue(rowIdx, item.val, cellElement);
+        const liveCell = this.elTableBody?.querySelector(`[data-row="${rowIdx}"][data-col="gender"]`) ||
+          (typeof document !== "undefined" ? document.querySelector?.(`.excel-cell[data-row="${rowIdx}"][data-col="gender"]`) : null) ||
+          cellElement;
+        this.presetLeftKeyHeld = false;
+        this.leftEditHandoffUntil = 0;
+        this.clearEditorNavigationHandoff?.();
+        this.setGenderValue(rowIdx, item.val, liveCell);
         this.closeGenderDropdown();
-        this.selectCell(rowIdx, "gender", cellElement, false);
+        if (liveCell) this.selectCell(rowIdx, "gender", liveCell, false);
       });
       menu.appendChild(itemEl);
     });

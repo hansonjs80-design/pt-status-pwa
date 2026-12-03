@@ -232,6 +232,7 @@ class PTSheetKeyboard {
       return;
     }
     if (this.handleCellLanguageToggle(e)) return;
+    this.releaseNonMatchingNavigationHandoff?.(e);
     if (this.consumePresetLeftRepeat(e)) return;
     if (this.handleForcedCorrectionShortcut(e)) return;
     if (this.handlePatientEditorSearchShortcut(e)) return;
@@ -561,28 +562,48 @@ class PTSheetKeyboard {
       const cellEl = this.elTableBody?.querySelector(`[data-row="${rowIdx}"][data-col="gender"]`) ||
         (typeof document !== "undefined" ? document.querySelector?.(`.excel-cell[data-row="${rowIdx}"][data-col="gender"]`) : null);
       if (cellEl) {
+        const finalizeGenderCellFocus = () => {
+          this.cancelSheetPointerInteraction?.();
+          this.presetLeftKeyHeld = false;
+          this.leftEditHandoffUntil = 0;
+          this.clearEditorNavigationHandoff?.();
+          if (!this.selectedRowRange && !this.selectedColumnRange && !this.selectedCellSet &&
+              (!this.selectedRange ||
+               this.selectedRange.minRow !== rowIdx || this.selectedRange.maxRow !== rowIdx ||
+               this.selectedRange.minCol !== 1 || this.selectedRange.maxCol !== 1)) {
+            this.selectCell(rowIdx, "gender", cellEl, false);
+          } else if (typeof document !== "undefined" && document.activeElement !== this.elSheetContainer) {
+            this.elSheetContainer?.focus?.({ preventScroll: true });
+          }
+        };
         const imeSpecial = e.key === "Process" || e.key === "Unidentified";
         if (e.key === "ㄹ" || keyLower === "f" || (imeSpecial && e.code === "KeyF")) {
           e.preventDefault();
           this.closeGenderDropdown();
           this.setGenderValue(rowIdx, "F", cellEl);
+          finalizeGenderCellFocus();
           return;
         }
         if (e.key === "ㅡ" || keyLower === "m" || (imeSpecial && e.code === "KeyM")) {
           e.preventDefault();
           this.closeGenderDropdown();
           this.setGenderValue(rowIdx, "M", cellEl);
+          finalizeGenderCellFocus();
           return;
         }
         if (e.key === "Delete" || e.key === "Backspace" || e.key === " ") {
           e.preventDefault();
           this.closeGenderDropdown();
           this.setGenderValue(rowIdx, "", cellEl);
+          finalizeGenderCellFocus();
           return;
         }
         if (!e.shiftKey && !e.repeat &&
             (e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter" || e.keyCode === 13)) {
           e.preventDefault();
+          this.presetLeftKeyHeld = false;
+          this.leftEditHandoffUntil = 0;
+          this.clearEditorNavigationHandoff?.();
           const dropBtn = cellEl.querySelector(".gender-dropdown-btn");
           this.openGenderDropdown(rowIdx, cellEl, dropBtn);
           return;
@@ -731,7 +752,8 @@ class PTSheetKeyboard {
       targetRow = Math.max(0, Math.min(this.getCurrentRows().length - 1, targetRow));
       targetColIdx = Math.max(0, Math.min(colOrder.length - 1, targetColIdx));
       const targetColKey = colOrder[targetColIdx];
-      const targetCell = this.elTableBody.querySelector(`[data-row="${targetRow}"][data-col="${targetColKey}"]`);
+      const targetCell = this.elTableBody?.querySelector(`[data-row="${targetRow}"][data-col="${targetColKey}"]`) ||
+        (typeof document !== "undefined" ? document.querySelector?.(`.excel-cell[data-row="${targetRow}"][data-col="${targetColKey}"]`) : null);
       if (targetCell) {
         if (e.shiftKey) this.extendCellSelection(targetRow, targetColIdx);
         else {
