@@ -46,6 +46,20 @@ class PTCellEditor {
 
   restoreCellWindowInput() {
     if (document.visibilityState === "hidden" || document.hasFocus?.() === false) return;
+    if (this.elSearchNotFoundModal?.style?.display === "flex") {
+      this.cellWindowInput = null;
+      if (!this.elSearchNotFoundModal.contains?.(document.activeElement)) {
+        this.elBtnCloseSearchNotFound?.focus?.({ preventScroll: true });
+      }
+      return;
+    }
+    if (this.elSearchPromptModal?.style?.display === "flex") {
+      this.cellWindowInput = null;
+      if (!this.elSearchPromptModal.contains?.(document.activeElement)) {
+        this.elSearchPromptInput?.focus?.({ preventScroll: true });
+      }
+      return;
+    }
     const saved = this.cellWindowInput;
     this.cellWindowInput = null;
     if (!saved || this._recordsRestorePending || saved.date !== this.currentDate ||
@@ -569,6 +583,7 @@ class PTCellEditor {
       input._engKorBuffer = "";
       input._engKorPrefix = "";
       if (this.blockInheritedNavigationInput(input, e, initialVal)) return;
+      this.patientHistorySearchRequestId = (this.patientHistorySearchRequestId || 0) + 1;
       this.rememberPatientSearchDraft(rowIdx, colKey, input);
       clearTimeout(_hangulRepairTimer);
       input.dataset.nativeComposing = "true";
@@ -602,6 +617,7 @@ class PTCellEditor {
     });
     input.addEventListener("input", (e) => {
       if (isCommitted || input.isConnected === false || this.blockInheritedNavigationInput(input, e, initialVal)) return; // Reject input inherited from the previous cell.
+      this.patientHistorySearchRequestId = (this.patientHistorySearchRequestId || 0) + 1;
       if (input.dataset) delete input.dataset.presetPickerMode;
       if (this.autocompleteState) this.autocompleteState.isPresetPicker = false;
       const handledKey = this.restoreHandledCellKey(input, e);

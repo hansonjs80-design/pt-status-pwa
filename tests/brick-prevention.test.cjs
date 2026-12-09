@@ -219,6 +219,7 @@ test('PTDeviceRecovery.flush breaks cleanly instead of spinning forever when fol
 
 test('committed or stale cell inputs never brick isEditingCell or swallow Escape/navigation keys', () => {
   const doc = { activeElement: null, hasFocus: () => true, querySelectorAll: () => [], getElementById: () => null };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   doc.createElement = tag => makeElement(tag, doc);
@@ -320,6 +321,7 @@ test('blocked inherited composition and armed navigation keys clear stuck compos
       return true;
     }
   };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   doc.createElement = tag => makeElement(tag, doc);
@@ -735,6 +737,7 @@ test('arrow keys recover when activeCell is null or a committed cell input is st
 
 test('live cell editor clears stuck composing state when compositionend was omitted by OS IME and allows Arrow/Enter exit', () => {
   const doc = { activeElement: null, hasFocus: () => true, querySelectorAll: () => [], getElementById: () => null };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   doc.createElement = tag => makeElement(tag, doc);
@@ -926,6 +929,7 @@ test('hidden modal input retaining focus, search load failure, and bounded searc
 
 test('active Korean IME composition (Process/229) allows ArrowUp/Down/Right/Tab cell exit without leaking text or losing focus, and blocks IME replay', () => {
   const doc = { activeElement: null, hasFocus: () => true, querySelectorAll: () => [], getElementById: () => null };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   doc.createElement = tag => makeElement(tag, doc);
@@ -1189,6 +1193,7 @@ test('exiting an active cell editor with arrow keys never skips the adjacent cel
     stopImmediatePropagation() { this.cancelBubble = true; this.immediateStopped = true; }
   }
   const doc = { activeElement: null, hasFocus: () => true, querySelectorAll: () => [], getElementById: () => null };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   doc.createElement = tag => makeElement(tag, doc);
@@ -1402,6 +1407,7 @@ test('autocomplete ArrowDown/ArrowUp in part, prescription, extra, writer, memo,
     addEventListener() {},
     removeEventListener() {},
   };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   const origAppend = doc.body.appendChild.bind(doc.body);
@@ -1570,6 +1576,7 @@ test('entering gender character always allows immediate ArrowLeft and ArrowRight
     addEventListener() {},
     removeEventListener() {},
   };
+  doc.documentElement = makeElement('html', doc);
   doc.body = makeElement('body', doc);
   doc.body.isConnected = true;
   doc.createElement = tag => {
@@ -1759,6 +1766,352 @@ test('entering gender character always allows immediate ArrowLeft and ArrowRight
   assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'no' },
     'ArrowLeft must move to no instead of collapsing onto gender');
 });
+
+test('search dialog opening, Korean IME Escape/Arrow/Enter, focus drift, dropped Cmd+F keyup, and paste never brick the app', async () => {
+  let now = 50000;
+  class FakeDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const timers = [];
+  const docListeners = [];
+  const doc = {
+    activeElement: null,
+    visibilityState: 'visible',
+    documentElement: null,
+    hasFocus: () => true,
+    querySelector: () => null,
+    querySelectorAll: sel => sel.includes('.modal-overlay')
+      ? [promptModal, notFoundModal].filter(m => m.style.display === 'flex')
+      : [],
+    getElementById: id => {
+      if (id === 'searchPromptModal') return promptModal;
+      if (id === 'searchPromptInput') return promptInput;
+      if (id === 'searchNotFoundModal') return notFoundModal;
+      if (id === 'btnCloseSearchNotFound') return btnCloseNotFound;
+      if (id === 'searchIncludeCurrentDate') return includeCheckbox;
+      if (id === 'btnPatientSearch') return btnPatientSearch;
+      if (id === 'searchPromptAutocompleteMenu') return acMenuEl;
+      return null;
+    },
+    addEventListener(type, fn, cap) { docListeners.push({ type, fn, cap: Boolean(cap) }); },
+    removeEventListener(type, fn, cap) {
+      const idx = docListeners.findIndex(l => l.type === type && l.fn === fn && l.cap === Boolean(cap));
+      if (idx >= 0) docListeners.splice(idx, 1);
+    },
+  };
+  doc.documentElement = makeElement('html', doc);
+  doc.body = makeElement('body', doc);
+  doc.body.isConnected = true;
+  let acMenuEl = null;
+  const origBodyAppend = doc.body.appendChild.bind(doc.body);
+  doc.body.appendChild = child => {
+    if (child.id === 'searchPromptAutocompleteMenu') {
+      child.remove = () => { if (acMenuEl === child) acMenuEl = null; };
+      acMenuEl = child;
+    }
+    return origBodyAppend(child);
+  };
+  doc.createElement = tag => {
+    const el = makeElement(tag, doc);
+    el.setAttribute = () => {};
+    el.removeAttribute = () => {};
+    el.scrollIntoView = () => {};
+    el.querySelectorAll = sel => sel === '[role="option"]' ? el.children : [];
+    el.blur = () => {
+      if (doc.activeElement === el) doc.activeElement = doc.body;
+      el.dispatchEvent({ type: 'blur' });
+    };
+    return el;
+  };
+
+  const promptModal = makeElement('div', doc);
+  promptModal.id = 'searchPromptModal';
+  promptModal.isConnected = true;
+  promptModal.style.display = 'none';
+  const promptCard = makeElement('div', doc);
+  promptCard.className = 'modal-card search-prompt-card';
+  promptCard.getBoundingClientRect = () => ({ left: 300, top: 200, width: 260, height: 120 });
+  const promptHeader = makeElement('div', doc);
+  promptHeader.className = 'modal-header';
+  promptHeader.setPointerCapture = () => {};
+  promptCard.appendChild(promptHeader);
+  promptCard.querySelector = sel => sel === '.modal-header' ? promptHeader : null;
+  promptModal.appendChild(promptCard);
+  promptModal.querySelector = sel => sel === '.search-prompt-card' ? promptCard : null;
+
+  const promptInput = doc.createElement('input');
+  promptInput.id = 'searchPromptInput';
+  promptInput.isConnected = true;
+  promptInput.getBoundingClientRect = () => ({ left: 314, top: 260, bottom: 294, width: 180 });
+  promptInput.select = () => { promptInput.selectionStart = 0; promptInput.selectionEnd = promptInput.value.length; };
+  promptInput.matches = sel => sel.includes('input') && !sel.includes('.cell-input-element');
+  promptInput.closest = sel => sel === '.modal-overlay' ? promptModal : null;
+
+  const includeCheckbox = doc.createElement('input');
+  includeCheckbox.id = 'searchIncludeCurrentDate';
+  includeCheckbox.type = 'checkbox';
+  includeCheckbox.isConnected = true;
+  includeCheckbox.matches = sel => sel.includes('input') && !sel.includes('.cell-input-element');
+  includeCheckbox.closest = sel => sel === '.modal-overlay' ? promptModal : (sel.includes('input') ? includeCheckbox : null);
+
+  const btnSubmit = doc.createElement('button');
+  btnSubmit.id = 'btnSearchPromptSubmit';
+  btnSubmit.innerHTML = '검색 <span>Enter</span>';
+  btnSubmit.isConnected = true;
+
+  const btnClosePrompt = doc.createElement('button');
+  btnClosePrompt.id = 'btnCloseSearchPrompt';
+  btnClosePrompt.isConnected = true;
+
+  promptModal.contains = el => [promptModal, promptCard, promptHeader, promptInput, includeCheckbox, btnSubmit, btnClosePrompt].includes(el);
+
+  const notFoundModal = makeElement('div', doc);
+  notFoundModal.id = 'searchNotFoundModal';
+  notFoundModal.isConnected = true;
+  notFoundModal.style.display = 'none';
+  const btnCloseNotFound = doc.createElement('button');
+  btnCloseNotFound.id = 'btnCloseSearchNotFound';
+  btnCloseNotFound.isConnected = true;
+  notFoundModal.contains = el => el === notFoundModal || el === btnCloseNotFound;
+
+  const btnPatientSearch = doc.createElement('button');
+  btnPatientSearch.id = 'btnPatientSearch';
+  btnPatientSearch.isConnected = true;
+
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  const rows = [
+    { no: '1', gender: 'F', chartNo: '101', name: '김철수', part: '허리' },
+    { no: '2', gender: '', chartNo: '', name: '', part: '' },
+  ];
+  const cols = ['no', 'gender', 'chartNo', 'name', 'part'];
+  const cells = [{}, {}];
+  for (let r = 0; r < rows.length; r++) {
+    const tr = makeElement('tr', doc);
+    tr.dataset = { rowIdx: String(r) };
+    sheet.appendChild(tr);
+    for (let c = 0; c < cols.length; c++) {
+      const col = cols[c];
+      const td = makeElement('td', doc);
+      td.className = 'excel-cell';
+      td.dataset = { row: String(r), col, colIdx: String(c), colLetter: 'ABCDE'[c], excelRow: String(r + 1) };
+      td.scrollIntoView = () => {};
+      td.closest = sel => sel === 'tr' ? tr : (sel === '.excel-cell' ? td : null);
+      tr.appendChild(td);
+      cells[r][col] = td;
+    }
+  }
+  sheet.querySelector = sel => {
+    const m = sel.match(/\[data-row="(\d+)"\]\[data-col="(\w+)"\]( input)?/);
+    if (!m) return null;
+    const cell = cells[Number(m[1])]?.[m[2]] || null;
+    return m[3] ? cell?.querySelector('input') || null : cell;
+  };
+  doc.querySelector = sel => {
+    const m = sel.match(/\.excel-cell\[data-row="(\d+)"\]\[data-col="(\w+)"\]/);
+    return m ? cells[Number(m[1])]?.[m[2]] || null : null;
+  };
+
+  const context = vm.createContext({
+    window: { addEventListener() {}, removeEventListener() {}, getSelection: () => ({ removeAllRanges() {} }), innerWidth: 1200, innerHeight: 800 },
+    document: doc,
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    getComputedStyle: () => ({ display: 'flex', font: '14px sans-serif', fontSize: '14px', paddingLeft: '6px', letterSpacing: 'normal', color: 'rgb(17, 17, 17)', textAlign: 'left' }),
+    setTimeout: fn => { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+    Date: FakeDate,
+    Event: class Event { constructor(type, init = {}) { Object.assign(this, { type }, init); } },
+  });
+  vm.runInContext(source + '\nglobalThis.App = PTApp;', context);
+  const app = Object.create(context.App.prototype);
+  let pastedToSheet = 0;
+  Object.assign(app, {
+    currentDate: '2026-12-09',
+    dataStore: {
+      '2026-12-09': rows,
+      '2026-11-10': [
+        { chartNo: '101', name: '김철수', part: '허리' },
+        { chartNo: '102', name: '김영희', part: '목' },
+        { chartNo: '103', name: '류현진', part: '어깨' },
+      ],
+    },
+    cloudSearchHistory: {},
+    activeCell: { rowIdx: 0, colKey: 'part' },
+    elTableBody: sheet,
+    elSheetContainer: sheet,
+    elFormulaInput: { value: '' },
+    elSearchInput: { value: '', addEventListener() {} },
+    elBtnClearSearch: { style: {}, addEventListener() {} },
+    elCellAddress: { textContent: '' },
+    elSelectedCellCoords: { textContent: '' },
+    elSearchPromptModal: promptModal,
+    elSearchPromptInput: promptInput,
+    elBtnSearchPromptSubmit: btnSubmit,
+    elBtnCloseSearchPrompt: btnClosePrompt,
+    elSearchNotFoundModal: notFoundModal,
+    elBtnCloseSearchNotFound: btnCloseNotFound,
+    getCurrentRows: () => rows,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    hideContextMenu() {},
+    updateHistoryDestinationHighlight() {},
+    ensureCurrentCellVisible() {},
+    updateFontColorIndicator() {},
+    updateBackgroundColorIndicator() {},
+    updateUnderlineIndicator() {},
+    loadSearchHistory: async () => false,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    applyCellFormatting() {},
+    renderColoredText(el, r, k) { el.textContent = r[k] || ''; },
+    refreshNewPatientRows() {},
+    cancelSheetPointerInteraction() { this.isSelectingRange = false; },
+    pasteSelection() { pastedToSheet++; },
+    setIncludeCurrentDateSearch(v) { this.includeCurrentDateSearch = v; },
+    readDevicePanelState: () => ({ enabled: false, updatedAt: 0 }),
+  });
+
+  // 1. Korean IME Escape inside #searchPromptInput (both macOS Escape+isComposing and Windows Process+code:Escape+229) closes immediately
+  for (const escVariant of [
+    { key: 'Escape', code: 'Escape', keyCode: 27, isComposing: true },
+    { key: 'Process', code: 'Escape', keyCode: 229, isComposing: true },
+  ]) {
+    app.openSearchPromptModal(0, '');
+    assert.equal(promptModal.style.display, 'flex');
+    promptInput.value = '김';
+    promptInput.dataset.nativeComposing = 'true';
+    app.handleSearchPromptKeyDown({ ...escVariant, preventDefault() {}, stopPropagation() {} });
+    assert.equal(promptModal.style.display, 'none', 'Escape during Korean IME composition must close search prompt immediately');
+  }
+
+  // 2. Korean IME ArrowDown + plain ArrowDown replay inside #searchPromptInput moves autocomplete selection strictly 1 step (0 -> 1, not 2)
+  app.openSearchPromptModal(0, '');
+  promptInput.value = '김';
+  app.updateSearchPromptAutocomplete();
+  assert.equal(app._searchPromptACIndex, 0);
+  app.handleSearchPromptKeyDown({ key: 'Process', code: 'ArrowDown', keyCode: 229, isComposing: true, preventDefault() {}, stopPropagation() {} });
+  assert.equal(app._searchPromptACIndex, 1, 'IME ArrowDown moves search prompt suggestion 0 -> 1');
+  now += 10;
+  app.handleSearchPromptKeyDown({ key: 'ArrowDown', code: 'ArrowDown', isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} });
+  assert.equal(app._searchPromptACIndex, 1, 'plain IME replay must not jump 2 items in search prompt');
+
+  // 3. IME Enter when composition resolves to empty query keeps focus on #searchPromptInput instead of stranding document.body
+  timers.length = 0;
+  promptInput.value = '';
+  app.handleSearchPromptKeyDown({ key: 'Process', code: 'Enter', keyCode: 229, isComposing: true, preventDefault() {}, stopPropagation() {} });
+  while (timers.length) timers.shift()();
+  assert.equal(promptModal.style.display, 'flex');
+  assert.equal(doc.activeElement, promptInput, 'empty IME Enter must not drop focus to document.body while search modal stays open');
+
+  // 4. Clicking submit button disables button during slow cloud lookup AND keeps focus on #searchPromptInput;
+  //    pressing Ctrl+F or Escape while focus drifted to checkbox / body unsticks immediately without wiping active search
+  let resolveLookup;
+  app.supabaseClient = {};
+  app.loadSearchHistory = () => new Promise(r => { resolveLookup = r; });
+  promptInput.value = '없는환자';
+  doc.activeElement = btnSubmit; // simulate button taking focus on click before becoming disabled
+  const pendingSubmit = app.submitSearchPrompt();
+  assert.equal(btnSubmit.disabled, true);
+  assert.equal(doc.activeElement, promptInput, 'disabling submit button must immediately anchor focus back on #searchPromptInput');
+
+  // Pressing Cmd+F while submission is stuck cancels in-flight submission and re-focuses/selects #searchPromptInput
+  doc.activeElement = doc.body;
+  app.handleGlobalKeyDown({ key: 'f', code: 'KeyF', metaKey: true, target: doc.body, preventDefault() {}, stopPropagation() {} });
+  assert.equal(app.searchPromptSubmitting, false, 'Cmd+F while search prompt is open cancels stuck submission');
+  assert.equal(btnSubmit.disabled, false);
+  assert.equal(doc.activeElement, promptInput);
+  resolveLookup?.(false);
+  await pendingSubmit;
+
+  // Focus on #searchIncludeCurrentDate checkbox + Escape closes #searchPromptModal without wiping active elSearchInput.value
+  app.elSearchInput.value = '김철수';
+  doc.activeElement = includeCheckbox;
+  app.handleGlobalKeyDown({ key: 'Escape', code: 'Escape', keyCode: 27, target: includeCheckbox, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+  assert.equal(promptModal.style.display, 'none');
+  assert.equal(app.elSearchInput.value, '김철수', 'closing search prompt from checkbox must not wipe active background search');
+  app.elSearchInput.value = '';
+
+  // 5. Window return (Alt+Tab back from EMR) while #searchPromptModal is open restores focus to #searchPromptInput
+  app.openSearchPromptModal(0, '');
+  doc.activeElement = doc.body;
+  app.restoreCellWindowInput();
+  assert.equal(doc.activeElement, promptInput, 'returning to window with search prompt open restores focus to #searchPromptInput');
+  app.closeSearchPromptModal();
+
+  // 6. Dropped keyup on macOS Cmd+F / Windows ControlRight (HanjaMode) never permanently locks openSearchPromptModal or typing 'ㄹ' (KeyF)
+  app.selectCell(0, 'name', cells[0].name, true);
+  const nameEditor = cells[0].name.querySelector('input');
+  nameEditor.closest = sel => sel === '.excel-cell' ? cells[0].name : null;
+  nameEditor.value = '김철수';
+  app.searchPatientHistory = async () => true;
+  app.handlePatientEditorSearchShortcut({ key: 'f', code: 'KeyF', metaKey: true, target: nameEditor, preventDefault() {}, stopPropagation() {} });
+  assert.equal(app.directHistorySearchKeyHeld, true);
+
+  // Windows Korean IME ControlRight keyup with key='HanjaMode' releases directHistorySearchKeyHeld
+  app.releaseHistorySearchKey({ key: 'HanjaMode', code: 'ControlRight' });
+  assert.equal(app.directHistorySearchKeyHeld, false);
+
+  // Even if NO keyup ever fired (macOS Meta held / dropped keyup), after 300ms a fresh Cmd+F opens #searchPromptModal and allows typing 'ㄹ' ('류')
+  app.directHistorySearchKeyHeld = true;
+  app.directHistorySearchKeyHeldUntil = now + 260;
+  app.historyApplyBlockedKey = 'f';
+  app.historySearchKeyAt = now;
+  now += 300;
+  app.openSearchPromptModal(0, '');
+  assert.equal(promptModal.style.display, 'flex', 'expired directHistorySearchKeyHeld must not block opening search prompt');
+  app.handleSearchPromptKeyDown({ key: 'r', code: 'KeyF', keyCode: 70, repeat: false, preventDefault() {}, stopPropagation() {} });
+  // Wait: 'f' in handleSearchPromptKoreanKey maps KeyF -> 'ㄹ'
+  promptInput.value = '';
+  app.handleSearchPromptKeyDown({ key: 'f', code: 'KeyF', keyCode: 70, repeat: false, preventDefault() {}, stopPropagation() {} });
+  assert.equal(promptInput.value, 'ㄹ', 'expired historyApplyBlockedKey must never block typing Korean initial ㄹ in search prompt');
+  app.closeSearchPromptModal();
+
+  // 7. Pressing Cmd+F while #searchNotFoundModal is open closes it and opens #searchPromptModal cleanly
+  app.showSearchNotFoundModal('일치하는 환자 내역이 없습니다.', { query: '999', targetRowIdx: 0 });
+  assert.equal(notFoundModal.style.display, 'flex');
+  let defaultPrevented = false;
+  app.handleGlobalKeyDown({
+    key: 'f', code: 'KeyF', metaKey: true, target: btnCloseNotFound,
+    preventDefault() { defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {},
+  });
+  assert.equal(defaultPrevented, true);
+  assert.equal(notFoundModal.style.display, 'none');
+  assert.equal(promptModal.style.display, 'flex', 'Cmd+F on searchNotFoundModal transitions directly to searchPromptModal');
+
+  // 8. Pasting while crossDateSelection is active and #searchPromptModal is open pastes into #searchPromptInput instead of background history
+  app.crossDateSelection = { minRow: 0, maxRow: 0, minCol: 9, maxCol: 9, endRow: 0, endCol: 9 };
+  promptInput.value = '';
+  promptInput.setSelectionRange(0, 0);
+  const origGet = doc.getElementById;
+  doc.getElementById = k => origGet(k) || doc.createElement('button');
+  app.elSummaryPeriodTabs = [];
+  for (const prop of ['elDateLabel', 'elDatePicker', 'elBtnPrevDay', 'elBtnNextDay', 'elBtnGoToday', 'elFormulaInput', 'elBtnPreview', 'elBtnClosePreview', 'elBtnPrintConfirm', 'elBtnExportCsv', 'elBtnCloseBackup', 'elBtnDownloadBackup', 'elFileRestore', 'elBtnClearAllData']) {
+    app[prop] = doc.createElement('input');
+  }
+  app.initSummaryToggle = () => {};
+  app.initToolbarActionsToggle = () => {};
+  app.initCellWindowFocus = () => {};
+  app.initHighlightBrush = () => {};
+  app.renderQuickChips = () => {};
+  app.persistDevicePanelCookie = () => {};
+  app.getSearchPeriod = () => '6months';
+  app.bindEvents();
+  const pasteListeners = docListeners.filter(l => l.type === 'paste').map(l => l.fn);
+  for (const fn of pasteListeners) {
+    fn({
+      target: doc.body,
+      clipboardData: { getData: t => t === 'text/plain' ? '103' : '' },
+      preventDefault() {},
+    });
+  }
+  assert.equal(pastedToSheet, 0, 'paste while search prompt is open must never mutate background sheet or history');
+  assert.equal(promptInput.value, '103', 'paste on modal body routes text directly into #searchPromptInput');
+  app.closeSearchPromptModal();
+});
+
 
 
 

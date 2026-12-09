@@ -129,7 +129,12 @@ class PTAppEvents {
     alignmentButton.addEventListener("click", event => this.openAlignmentMenu(event.currentTarget));
     const patientSearchButton = document.getElementById("btnPatientSearch");
     patientSearchButton.addEventListener("mousedown", event => event.preventDefault());
-    patientSearchButton.addEventListener("click", () => this.openSearchPromptModal(this.activeCell?.rowIdx ?? this.selectedRowIdx));
+    patientSearchButton.addEventListener("click", () => {
+      this.directHistorySearchKeyHeld = false;
+      this.directHistorySearchKeyHeldUntil = 0;
+      this.historyApplyBlockedKey = null;
+      this.openSearchPromptModal(this.activeCell?.rowIdx ?? this.selectedRowIdx);
+    });
 
     for (const [id, property] of [["btnFontSize", "fontSize"], ["btnFontWeight", "fontWeight"]]) {
       const button = document.getElementById(id);
@@ -316,9 +321,14 @@ class PTAppEvents {
     // Search
     this.elSearchInput.addEventListener("input", () => this.handleSearch());
     this.elSearchInput.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") {
         const q = this.elSearchInput.value.trim();
         if (q && typeof this.hasAnySearchMatches === "function" && !this.hasAnySearchMatches(q)) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.elSearchInput.value = "";
+          this.handleSearch();
           this.showSearchNotFoundModal("일치하는 환자 내역이 없습니다.");
         }
       }
@@ -333,8 +343,17 @@ class PTAppEvents {
       this.elBtnCloseSearchNotFound.addEventListener("click", () => this.closeSearchNotFoundModal());
     }
     if (this.elSearchNotFoundModal) {
+      let notFoundBackdropDown = false;
+      this.elSearchNotFoundModal.addEventListener("mousedown", (e) => {
+        notFoundBackdropDown = e.target === this.elSearchNotFoundModal;
+      });
       this.elSearchNotFoundModal.addEventListener("click", (e) => {
-        if (e.target === this.elSearchNotFoundModal) this.closeSearchNotFoundModal();
+        const shouldClose = notFoundBackdropDown && e.target === this.elSearchNotFoundModal;
+        notFoundBackdropDown = false;
+        if (shouldClose) this.closeSearchNotFoundModal();
+        else if (this.elSearchNotFoundModal.style?.display === "flex") {
+          this.elBtnCloseSearchNotFound?.focus?.({ preventScroll: true });
+        }
       });
     }
 
@@ -346,6 +365,7 @@ class PTAppEvents {
       this.elBtnSearchPromptCancel.addEventListener("click", () => this.closeSearchPromptModal());
     }
     if (this.elBtnSearchPromptSubmit) {
+      this.elBtnSearchPromptSubmit.addEventListener("mousedown", e => e.preventDefault());
       this.elBtnSearchPromptSubmit.addEventListener("click", () => this.submitSearchPrompt());
     }
     if (this.elSearchPromptInput) {
@@ -357,11 +377,26 @@ class PTAppEvents {
     }
     document.getElementById('searchIncludeCurrentDate')?.addEventListener('change', event => {
       this.setIncludeCurrentDateSearch(event.target.checked);
+      if (this.elSearchPromptModal?.style?.display === "flex") {
+        this.elSearchPromptInput?.focus?.({ preventScroll: true });
+      }
     });
     if (this.elSearchPromptModal) {
       this.initSearchPromptDrag();
+      let promptBackdropDown = false;
+      this.elSearchPromptModal.addEventListener("mousedown", (e) => {
+        promptBackdropDown = e.target === this.elSearchPromptModal;
+      });
       this.elSearchPromptModal.addEventListener("click", (e) => {
-        if (e.target === this.elSearchPromptModal) this.closeSearchPromptModal();
+        const shouldClose = promptBackdropDown && e.target === this.elSearchPromptModal;
+        promptBackdropDown = false;
+        if (shouldClose) {
+          this.closeSearchPromptModal();
+        } else if (this.elSearchPromptModal.style?.display === "flex" &&
+            e.target !== this.elSearchPromptInput &&
+            !e.target?.closest?.("button, input")) {
+          this.elSearchPromptInput?.focus?.({ preventScroll: true });
+        }
       });
     }
 
@@ -410,9 +445,20 @@ class PTAppEvents {
             !["f", "ㄹ", "control", "meta"].includes(key) &&
             (Boolean(e.code && e.code !== "Unidentified") || !["process", "unidentified"].includes(key))) {
           this.directHistorySearchKeyHeld = false;
+          this.directHistorySearchKeyHeldUntil = 0;
           if (this.historyApplyBlockedKey === "f") this.historyApplyBlockedKey = null;
         }
       }
+      if (!e.repeat) {
+        if (this.directHistorySearchKeyHeld && this.directHistorySearchKeyHeldUntil && Date.now() >= this.directHistorySearchKeyHeldUntil) {
+          this.directHistorySearchKeyHeld = false;
+          this.directHistorySearchKeyHeldUntil = 0;
+        }
+        if (this.historyApplyBlockedKey === "f" && this.historySearchKeyAt && Date.now() - this.historySearchKeyAt >= 260) {
+          this.historyApplyBlockedKey = null;
+        }
+      }
+      if (!e.defaultPrevented && this.handleSearchModalGlobalKeyDown?.(e)) return;
       if (this.handleNextNameCellShortcut(e)) return;
       if (!e.defaultPrevented && this.handleForcedCorrectionShortcut(e)) return;
       if (this.usesNativeCellInput() && this.isHangulToggleKeyEvent(e)) return;
@@ -432,6 +478,7 @@ class PTAppEvents {
     });
     document.addEventListener("mousedown", () => {
       this.directHistorySearchKeyHeld = false;
+      this.directHistorySearchKeyHeldUntil = 0;
       this.historyApplyBlockedKey = null;
       this.presetLeftKeyHeld = false;
       this.clearEditorNavigationHandoff?.();
@@ -443,6 +490,7 @@ class PTAppEvents {
       this.presetLeftKeyHeld = false;
       this.clearEditorNavigationHandoff?.();
       this.directHistorySearchKeyHeld = false;
+      this.directHistorySearchKeyHeldUntil = 0;
       this._cellLanguageToggleDown = null;
       this.cancelSheetPointerInteraction?.();
       this.endColumnResize?.();
@@ -451,13 +499,34 @@ class PTAppEvents {
     document.addEventListener("paste", event => {
       if (this._recordsRestorePending || document.documentElement?.classList?.contains?.("clinic-locked")) return;
       const target = event.target;
+      if (target?.matches?.("input, textarea, [contenteditable='true']") && !target.matches(".cell-input-element")) return;
+      if (this.isBlockingModalOpen?.()) {
+        if (this.elSearchPromptModal?.style?.display === "flex" && this.elSearchPromptInput) {
+          const text = event.clipboardData?.getData("text/plain");
+          if (text != null) {
+            event.preventDefault();
+            const input = this.elSearchPromptInput;
+            delete input.dataset?.navigationInputGuard;
+            delete input.dataset?.navigationInputGuardUntil;
+            this.clearKoreanKeyBuffer?.(input);
+            delete input._cellKeyValue;
+            input.focus?.({ preventScroll: true });
+            const start = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+            const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd : start;
+            input.value = input.value.slice(0, start) + text + input.value.slice(end);
+            const caret = start + text.length;
+            input.setSelectionRange?.(caret, caret);
+            this.queueSearchPromptAutocomplete?.();
+          }
+        }
+        return;
+      }
       if (this.crossDateSelection) {
         event.preventDefault();
         if (this.getHistoryNoteRange()) void this.pasteSelection(event.clipboardData?.getData("text/plain"), event.clipboardData?.getData("text/html") || "");
         return;
       }
       if (!this.activeCell && !this.selectedRange && this.selectedRowIdx === null) return;
-      if (target.matches?.("input, textarea") && !target.matches(".cell-input-element")) return;
       const text = event.clipboardData?.getData("text/plain");
       const html = event.clipboardData?.getData("text/html") || "";
       if (text == null) return;
@@ -493,6 +562,7 @@ class PTAppEvents {
       // input/textarea 내부에서의 복사는 무시 (텍스트 편집 중)
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
+      if (this.isBlockingModalOpen?.()) return;
       if (this.crossDateSelection || this.activeCell || this.selectedRange || this.selectedColKey !== null || this.selectedRowIdx !== null) {
         e.preventDefault();
         this.copySelection();
@@ -502,6 +572,7 @@ class PTAppEvents {
     document.addEventListener("cut", (e) => {
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
+      if (this.isBlockingModalOpen?.()) return;
       if (this.activeCell || this.selectedRange || this.selectedColKey !== null || this.selectedRowIdx !== null) {
         e.preventDefault();
         this.cutSelection();

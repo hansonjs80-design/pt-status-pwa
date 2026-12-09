@@ -58,6 +58,15 @@ class PTCellInputTools {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const keyLower = String(event.key || '').toLowerCase();
     const isFKey = event.code === 'KeyF' || event.keyCode === 70 || keyLower === 'f' || keyLower === 'ㄹ';
+    if (!event.repeat) {
+      if (this.directHistorySearchKeyHeld && this.directHistorySearchKeyHeldUntil && Date.now() >= this.directHistorySearchKeyHeldUntil) {
+        this.directHistorySearchKeyHeld = false;
+        this.directHistorySearchKeyHeldUntil = 0;
+      }
+      if (this.historyApplyBlockedKey === 'f' && this.historySearchKeyAt && Date.now() - this.historySearchKeyAt >= 260) {
+        this.historyApplyBlockedKey = null;
+      }
+    }
     if ((this.directHistorySearchKeyHeld || this.historyApplyBlockedKey === 'f') &&
         (isFKey || event.repeat || !event.code || event.code === 'Unidentified')) return;
     const isSearchPromptCleanKey = Boolean(

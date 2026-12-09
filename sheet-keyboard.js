@@ -134,9 +134,12 @@ class PTSheetKeyboard {
 
   releaseHistorySearchKey(e) {
     const key = String(e.key || "").toLowerCase();
-    if (["control", "meta"].includes(key)) this.clipboardArrowModifierHandoff = false;
-    if (["f", "ㄹ", "control", "meta"].includes(key) || e.code === "KeyF" || e.keyCode === 70) {
+    const isModifier = ["control", "meta"].includes(key) ||
+      ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight"].includes(e.code);
+    if (isModifier) this.clipboardArrowModifierHandoff = false;
+    if (isModifier || ["f", "ㄹ"].includes(key) || e.code === "KeyF" || e.keyCode === 70) {
       this.directHistorySearchKeyHeld = false;
+      this.directHistorySearchKeyHeldUntil = 0;
       if (this.historyApplyBlockedKey === "f") this.historyApplyBlockedKey = null;
     }
     if (key === this.historyApplyBlockedKey) this.historyApplyBlockedKey = null;
@@ -219,10 +222,21 @@ class PTSheetKeyboard {
            !["f", "ㄹ", "control", "meta"].includes(key) &&
            (Boolean(e.code && e.code !== "Unidentified") || !["process", "unidentified"].includes(key))) {
         this.directHistorySearchKeyHeld = false;
+        this.directHistorySearchKeyHeldUntil = 0;
         if (this.historyApplyBlockedKey === "f") this.historyApplyBlockedKey = null;
       }
     }
+    if (!e.repeat) {
+      if (this.directHistorySearchKeyHeld && this.directHistorySearchKeyHeldUntil && Date.now() >= this.directHistorySearchKeyHeldUntil) {
+        this.directHistorySearchKeyHeld = false;
+        this.directHistorySearchKeyHeldUntil = 0;
+      }
+      if (this.historyApplyBlockedKey === "f" && this.historySearchKeyAt && Date.now() - this.historySearchKeyAt >= 260) {
+        this.historyApplyBlockedKey = null;
+      }
+    }
     if (e.defaultPrevented) return;
+    if (this.handleSearchModalGlobalKeyDown?.(e)) return;
     if (this.handleClipboardArrowHandoff(e)) return;
     if (this.handleNextNameCellShortcut(e)) return;
     if (this.usesNativeCellInput() && this.isHangulToggleKeyEvent(e)) {
@@ -267,7 +281,10 @@ class PTSheetKeyboard {
     if (this.handleHistoryApplyShortcut(e)) return;
     if (this.handleCellRowSelectShortcut(e)) return;
     // 검색을 여는 키를 놓기 전의 이벤트는 이전 내역 적용에 사용하지 않는다.
-    if (this.isSearchShortcut(e)) this.historyApplyBlockedKey = "f";
+    if (this.isSearchShortcut(e)) {
+      this.historyApplyBlockedKey = "f";
+      this.historySearchKeyAt = Date.now();
+    }
     if (this.handleHistoryShortcut(e)) return;
     if (this.fillDrag) {
       e.preventDefault();
@@ -304,6 +321,12 @@ class PTSheetKeyboard {
             }
             this.elSheetContainer?.focus?.({ preventScroll: true });
             this.openSearchPromptModal(rowIdx, "");
+            return;
+          }
+          if (this.elSearchInput && e.target === this.elSearchInput) {
+            const currentQuery = this.elSearchInput.value.trim();
+            e.target.blur?.();
+            this.openSearchPromptModal(this.activeCell?.rowIdx ?? this.selectedRowIdx, currentQuery);
             return;
           }
           const activeInput = cellInput || (formulaEditor ? e.target : null);

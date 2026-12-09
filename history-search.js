@@ -224,6 +224,7 @@ class PTHistorySearch {
     this.saveDataStore(false);
     this.historyApplyBlockedKey = null;
     this.directHistorySearchKeyHeld = false;
+    this.directHistorySearchKeyHeldUntil = 0;
     this.historyApplyEnterSuppressed = false;
     this.guardNextCellInput = false;
     this.presetLeftKeyHeld = false;
@@ -422,6 +423,8 @@ class PTHistorySearch {
       this.selectCell(rowIdx, colKey, cell, false);
       this.ensureCurrentCellVisible(cell);
       this.focusSelectedCellEditor();
+    } else {
+      this.elSheetContainer?.focus?.({ preventScroll: true });
     }
     this.historyOriginSelection = undefined;
   }
@@ -454,6 +457,7 @@ class PTHistorySearch {
     this.pendingHistorySearchSelection = null;
     this.cancelSheetPointerInteraction?.();
     this.directHistorySearchKeyHeld = false;
+    this.directHistorySearchKeyHeldUntil = 0;
     this.historyApplyBlockedKey = null;
     this.guardNextCellInput = false;
     this.presetLeftKeyHeld = false;
@@ -577,10 +581,11 @@ class PTHistorySearch {
 
   handlePatientEditorSearchShortcut(event) {
     if (!this.isSearchShortcut(event)) return false;
-    if (this.directHistorySearchKeyHeld) {
+    if (this.isDirectHistorySearchKeyBlocked ? this.isDirectHistorySearchKeyBlocked(event) : this.directHistorySearchKeyHeld) {
       event.preventDefault(); event.stopPropagation();
       return true;
     }
+    if (this.isBlockingModalOpen?.() && !this.isSearchDialogOpen?.()) return false;
     let input = event.target;
     // During native composition the physical shortcut can target the sheet
     // instead of the input. Read the live draft before falling back to selection.
@@ -612,6 +617,7 @@ class PTHistorySearch {
       event.preventDefault();
       event.stopPropagation();
       this.historyApplyBlockedKey = "f";
+      this.historySearchKeyAt = Date.now();
       this.patientSearchDraft = null;
       if (typeof input?.commitAutocompleteValue === "function" && !input.classList?.contains?.("is-armed")) {
         input.commitAutocompleteValue();
@@ -629,7 +635,9 @@ class PTHistorySearch {
     this.cancelSheetPointerInteraction?.();
     this.captureHistoryOriginSelection();
     this.historyApplyBlockedKey = "f";
+    this.historySearchKeyAt = Date.now();
     this.directHistorySearchKeyHeld = true;
+    this.directHistorySearchKeyHeldUntil = Date.now() + 260;
     // Capture the highlighted name before blur removes the autocomplete menu.
     // A menu from another cell must never supply this editor's search query.
     const autocomplete = this.autocompleteState;
