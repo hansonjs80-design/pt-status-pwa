@@ -222,8 +222,11 @@ class PTTableView {
 
     // If active cell was set, restore highlight if valid
     if (this.activeCell) {
-      const targetCell = document.querySelector(`.excel-cell[data-row="${this.activeCell.rowIdx}"][data-col="${this.activeCell.colKey}"]`);
+      const targetCell = this.elTableBody?.querySelector(`.excel-cell[data-row="${this.activeCell.rowIdx}"][data-col="${this.activeCell.colKey}"]`) ||
+        (typeof document !== "undefined" ? document.querySelector?.(`.excel-cell[data-row="${this.activeCell.rowIdx}"][data-col="${this.activeCell.colKey}"]`) : null);
       if (targetCell) {
+        const activeRowEl = targetCell.closest?.("tr") || renderedRows[this.activeCell.rowIdx];
+        if (activeRowEl) activeRowEl.classList?.add?.("active-row");
         this.highlightCell(targetCell);
         this.updateActiveHeaders(this.activeCell.rowIdx, this.activeCell.colKey);
       }
@@ -362,6 +365,14 @@ class PTTableView {
     document.querySelectorAll(".cell-focused").forEach((c) => c.classList.remove("cell-focused"));
     cellElement.classList.add("cell-focused");
     const history = cellElement.dataset.crossCol === 'specialNote';
+    if (!history) {
+      document.querySelectorAll(".active-row").forEach((r) => r.classList.remove("active-row"));
+      const rowEl = cellElement.closest?.("tr") ||
+        (cellElement.dataset?.row !== undefined ? this.renderedSheetRows?.[Number(cellElement.dataset.row)] : null);
+      if (rowEl && !rowEl.classList?.contains?.("cross-date-row")) {
+        rowEl.classList?.add?.("active-row");
+      }
+    }
     const row = history ? cellElement.dataset.crossIdx : cellElement.dataset.row;
     const col = history ? 'specialNote' : cellElement.dataset.col;
     const colIdx = history ? 9 : cellElement.dataset.colIdx;

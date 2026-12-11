@@ -2112,6 +2112,201 @@ test('search dialog opening, Korean IME Escape/Arrow/Enter, focus drift, dropped
   app.closeSearchPromptModal();
 });
 
+test('selected cell row background (.active-row) persists after clearing cell contents and after idle background renderTable refreshes', () => {
+  const doc = {
+    activeElement: null,
+    visibilityState: 'visible',
+    documentElement: null,
+    hasFocus: () => true,
+    querySelector: sel => {
+      for (const tr of tbody.children) {
+        if (sel === `tr[data-row-idx="${tr.dataset?.rowIdx}"]`) return tr;
+        for (const td of tr.children) {
+          if (sel === `.excel-cell[data-row="${td.dataset?.row}"][data-col="${td.dataset?.col}"]`) return td;
+        }
+      }
+      return null;
+    },
+    querySelectorAll: sel => {
+      const results = [];
+      for (const tr of tbody.children) {
+        if (sel.includes('.active-row') && tr.classList.contains('active-row')) results.push(tr);
+        if (sel.includes('.row-selected') && tr.classList.contains('row-selected')) results.push(tr);
+        for (const child of tr.children) {
+          if (sel.includes('.cell-focused') && child.classList.contains('cell-focused')) results.push(child);
+          if (sel.includes('.header-active') && child.classList.contains('header-active')) results.push(child);
+          if (sel.includes('.range-selected') && child.classList.contains('range-selected')) results.push(child);
+          if (sel.includes('.selected') && child.classList.contains('selected')) results.push(child);
+          for (const grand of child.children || []) {
+            if (sel.includes('.cell-fill-handle') && grand.classList?.contains('cell-fill-handle')) results.push(grand);
+          }
+        }
+      }
+      return results;
+    },
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+    createDocumentFragment() {
+      const frag = { children: [], appendChild(c) { this.children.push(c); return c; } };
+      return frag;
+    },
+  };
+  doc.documentElement = makeElement('html', doc);
+  doc.body = makeElement('body', doc);
+  doc.body.isConnected = true;
+  doc.createElement = tag => {
+    const el = makeElement(tag, doc);
+    el.setAttribute = () => {};
+    el.removeAttribute = () => {};
+    el.scrollIntoView = () => {};
+    el.blur = () => {
+      if (doc.activeElement === el) doc.activeElement = doc.body;
+      el.dispatchEvent({ type: 'blur' });
+    };
+    el.closest = sel => {
+      let cur = el;
+      while (cur) {
+        if (sel === 'tr' && cur.tagName === 'TR') return cur;
+        if (sel === '.excel-cell' && cur.classList?.contains('excel-cell')) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+    const origQuerySelector = el.querySelector.bind(el);
+    el.querySelector = sel => {
+      if (sel === '.row-num') return el.children.find(c => c.classList?.contains('row-num')) || null;
+      if (sel === '.gender-dropdown-btn') return el.children.find(c => c.classList?.contains('gender-dropdown-btn')) || null;
+      if (sel === '.cell-gender-text') return el.children.find(c => c.classList?.contains('cell-gender-text')) || null;
+      return origQuerySelector(sel);
+    };
+    return el;
+  };
+
+  const tbody = makeElement('tbody', doc);
+  tbody.isConnected = true;
+  Object.defineProperty(tbody, 'innerHTML', {
+    get: () => '',
+    set: () => { tbody.children = []; },
+  });
+  const origTbodyAppend = tbody.appendChild.bind(tbody);
+  tbody.appendChild = node => {
+    if (node.children && !node.tagName) {
+      for (const tr of node.children) {
+        origTbodyAppend(tr);
+        for (const td of tr.children) td.isConnected = true;
+      }
+      return node;
+    }
+    return origTbodyAppend(node);
+  };
+  tbody.querySelector = sel => {
+    for (const tr of tbody.children) {
+      if (sel === `tr[data-row-idx="${tr.dataset?.rowIdx}"]`) return tr;
+      for (const td of tr.children) {
+        const m = sel.match(/\[data-row="(\d+)"\]\[data-col="(\w+)"\]( input)?/);
+        if (m && String(td.dataset?.row) === m[1] && td.dataset?.col === m[2]) {
+          return m[3] ? td.querySelector('input') : td;
+        }
+      }
+    }
+    return null;
+  };
+  tbody.querySelectorAll = () => [];
+
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+
+  const context = vm.createContext({
+    window: { addEventListener() {}, removeEventListener() {}, getSelection: () => ({ removeAllRanges() {} }), innerWidth: 1200, innerHeight: 800 },
+    document: doc,
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    getComputedStyle: () => ({ display: 'none', font: '14px sans-serif', fontSize: '14px', paddingLeft: '6px', letterSpacing: 'normal', color: 'rgb(17, 17, 17)', textAlign: 'left' }),
+    setTimeout: () => 0,
+    clearTimeout() {},
+    Date,
+    Event: class Event { constructor(type, init = {}) { Object.assign(this, { type }, init); } },
+  });
+  vm.runInContext(source + '\nglobalThis.App = PTApp;', context);
+  const app = Object.create(context.App.prototype);
+  const rows = [
+    { no: '1', gender: 'F', chartNo: '101', name: '김철수', part: '허리', prescription: '척추', extra: '', writer: 'S', memo: '초진', specialNote: '' },
+    { no: '2', gender: 'M', chartNo: '102', name: '박영수', part: '무릎', prescription: '사지', extra: '', writer: 'J', memo: '재진', specialNote: '' },
+  ];
+  Object.assign(app, {
+    currentDate: '2026-12-11',
+    dataStore: { '2026-12-11': rows },
+    cloudSearchHistory: {},
+    elTableBody: tbody,
+    elSheetContainer: sheet,
+    elFormulaInput: { value: '' },
+    elSearchInput: { value: '' },
+    elCellAddress: { textContent: '' },
+    elSelectedCellCoords: { textContent: '' },
+    getCurrentRows: () => rows,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    hideContextMenu() {},
+    restoreCurrentTableHeader() {},
+    updateHistoryDestinationHighlight() {},
+    ensureCurrentCellVisible() {},
+    updateFontColorIndicator() {},
+    updateBackgroundColorIndicator() {},
+    updateUnderlineIndicator() {},
+    loadSearchHistory: async () => false,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    recordManualDateDeletion() {},
+    showSaveIndicator() {},
+    applyCellFormatting() {},
+    renderColoredText(el, r, k) { el.textContent = r[k] || ''; },
+    syncMainColumnWidths() {},
+  });
+
+  app.renderTable();
+
+  // 1. Select cell (row 0, 'memo') -> row 0 has .active-row, then clearSelection() -> row 0 MUST KEEP .active-row!
+  const memoCell0 = tbody.querySelector('[data-row="0"][data-col="memo"]');
+  app.selectCell(0, 'memo', memoCell0, false);
+  assert.equal(tbody.children[0].classList.contains('active-row'), true, 'selecting cell paints its row light green (.active-row)');
+  assert.equal(tbody.children[1].classList.contains('active-row'), false);
+
+  app.clearSelection();
+  assert.equal(rows[0].memo, '', 'cell content cleared');
+  const rebuiltMemoCell0 = tbody.querySelector('[data-row="0"][data-col="memo"]');
+  assert.equal(rebuiltMemoCell0.classList.contains('cell-focused'), true, 'cleared cell keeps selection border');
+  assert.equal(tbody.children[0].classList.contains('active-row'), true,
+    'after clearing cell contents, the selected cell row MUST keep .active-row instead of turning white');
+  assert.equal(tbody.children[0].querySelector('.row-num').classList.contains('header-active'), true,
+    'row number header also keeps .header-active');
+  assert.equal(tbody.children[1].classList.contains('active-row'), false);
+
+  // 2. Move selection to row 1 ('part') and sit idle while background cloud/formatting sync triggers renderTable()
+  const partCell1 = tbody.querySelector('[data-row="1"][data-col="part"]');
+  app.selectCell(1, 'part', partCell1, false);
+  assert.equal(tbody.children[0].classList.contains('active-row'), false);
+  assert.equal(tbody.children[1].classList.contains('active-row'), true);
+
+  // Simulate background pullFromCloud / pushToCloud / acceptSharedColumnFormatting calling renderTable() while sitting idle
+  app.renderTable();
+  const rebuiltPartCell1 = tbody.querySelector('[data-row="1"][data-col="part"]');
+  assert.equal(rebuiltPartCell1.classList.contains('cell-focused'), true);
+  assert.equal(tbody.children[1].classList.contains('active-row'), true,
+    'after background renderTable() while idle on a selected cell, its row MUST keep .active-row instead of turning white');
+  assert.equal(tbody.children[0].classList.contains('active-row'), false);
+
+  // 3. Also verify on gender cell when sitting idle across renderTable()
+  const genderCell1 = tbody.querySelector('[data-row="1"][data-col="gender"]');
+  app.selectCell(1, 'gender', genderCell1, false);
+  app.renderTable();
+  assert.equal(tbody.querySelector('[data-row="1"][data-col="gender"]').classList.contains('cell-focused'), true);
+  assert.equal(tbody.children[1].classList.contains('active-row'), true,
+    'gender cell row also retains .active-row across idle renderTable()');
+});
+
+
 
 
 

@@ -10,7 +10,9 @@ class PTSheetSelection {
     if (activeColLetter) activeColLetter.classList.add("header-active");
     if (activeBHeader) activeBHeader.classList.add("header-active");
 
-    const rowTr = document.querySelector(`tr[data-row-idx="${rowIdx}"]`);
+    const rowTr = this.renderedSheetRows?.[rowIdx] ||
+      this.elTableBody?.querySelector?.(`tr[data-row-idx="${rowIdx}"]`) ||
+      document.querySelector(`tr[data-row-idx="${rowIdx}"]`);
     if (rowTr) {
       const activeRowNum = rowTr.querySelector(".row-num");
       if (activeRowNum) activeRowNum.classList.add("header-active");
