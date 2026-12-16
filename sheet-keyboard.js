@@ -136,8 +136,13 @@ class PTSheetKeyboard {
     const key = String(e.key || "").toLowerCase();
     const isModifier = ["control", "meta"].includes(key) ||
       ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight"].includes(e.code);
-    if (isModifier) this.clipboardArrowModifierHandoff = false;
+    if (isModifier) {
+      this.clipboardArrowModifierHandoff = false;
+      this.searchPromptModifierHeld = false;
+    }
     if (isModifier || ["f", "ㄹ"].includes(key) || e.code === "KeyF" || e.keyCode === 70) {
+      // An IME may deliver the new query directly, without a typing keydown.
+      if (this.elSearchPromptModal?.style?.display === "flex") this.clearSearchPromptInputGuard();
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
       if (this.historyApplyBlockedKey === "f") this.historyApplyBlockedKey = null;

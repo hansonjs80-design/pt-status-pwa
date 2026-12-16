@@ -22,17 +22,24 @@ class PTPatientSearchDialog {
     }
   }
 
+  clearSearchPromptInputGuard() {
+    const input = this.elSearchPromptInput;
+    if (!input) return;
+    delete input._guardedInitialValue;
+    delete input.dataset?.navigationInputGuard;
+    delete input.dataset?.navigationInputGuardUntil;
+  }
+
   resetSearchPromptInputState() {
+    this.searchPromptModifierHeld = false;
     const input = this.elSearchPromptInput;
     if (!input) return;
     this.clearKoreanKeyBuffer(input);
     delete input._cellKeyValue;
-    delete input._guardedInitialValue;
+    this.clearSearchPromptInputGuard();
     delete input._imePromptACNavHandoff;
     input._koreanNameOnly = true;
     input.dataset ||= {};
-    delete input.dataset.navigationInputGuard;
-    delete input.dataset.navigationInputGuardUntil;
     input.dataset.nativeComposing = 'false';
   }
 
@@ -206,16 +213,24 @@ class PTPatientSearchDialog {
   handleSearchPromptKoreanKey(e) {
     const input = this.elSearchPromptInput;
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+    // A fast first ㅊ can overlap the tail of Ctrl/Cmd+F and arrive as Copy.
+    // Only recover it on the opening modifier press, with nothing to copy.
+    const overlappingC = this.searchPromptModifierHeld && !input.value &&
+      Date.now() - this.historySearchKeyAt < 260 && (e.ctrlKey || e.metaKey) &&
+      !e.altKey && !e.shiftKey && !e.repeat && (e.code === 'KeyC' || /^[cCㅊ]$/.test(e.key));
+    this.searchPromptModifierHeld = false;
+    if (overlappingC) this.clearSearchPromptInputGuard();
     // Use the same two-set composition engine as the name cells. Native IME
     // composition owns its text; never rewrite a live Korean composition.
-    if (!plain || e.isComposing || e.keyCode === 229) return false;
+    if ((!plain && !overlappingC) || e.isComposing || e.keyCode === 229) return false;
     const converted = this.convertEngToHangul(input._engKorBuffer || '');
     const prefix = input._engKorPrefix || '', suffix = input._engKorSuffix || '';
     if (input._engKorBuffer && (input.value !== prefix + converted + suffix ||
         input.selectionStart !== prefix.length + converted.length || input.selectionEnd !== input.selectionStart)) {
       this.clearKoreanKeyBuffer(input);
     }
-    const letter = /^[a-zA-Z]$/.test(e.key || '') ? this.getCellLetterKey(e) : '';
+    const latinKey = /^[a-zA-Z]$/.test(e.key || '') ? this.getCellLetterKey(e) : '';
+    const letter = overlappingC ? 'c' : latinKey;
     const backspace = e.key === 'Backspace' && input._engKorBuffer;
     if (!letter && !backspace) {
       if (!['Shift','Control','Alt','Meta'].includes(e.key)) {
@@ -236,7 +251,10 @@ class PTPatientSearchDialog {
     input.setSelectionRange(caret, caret);
     if (!input._engKorBuffer) this.clearKoreanKeyBuffer(input);
     input.dataset.nativeComposing = 'false';
-    this.rememberCellKeyValue(input);
+    // Only a duplicate of this Latin key may be rolled back. The next IME
+    // text can arrive as insertText without a keydown or compositionstart.
+    if (letter) this.rememberCellKeyValue(input, letter);
+    else delete input._cellKeyValue;
     this.queueSearchPromptAutocomplete();
     return true;
   }
@@ -365,6 +383,7 @@ class PTPatientSearchDialog {
     const includeCurrentDate = document.getElementById('searchIncludeCurrentDate');
     if (includeCurrentDate) includeCurrentDate.checked = Boolean(this.includeCurrentDateSearch);
     this.resetSearchPromptInputState();
+    this.searchPromptModifierHeld = this.historyApplyBlockedKey === 'f';
     this.elSearchPromptInput.lang = "ko";
     const fallbackQuery = this.activeCell?.colKey === "name"
       ? String(this.getCurrentRows()[this.searchPromptTargetRowIdx]?.name ?? "").trim()

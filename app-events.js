@@ -486,6 +486,7 @@ class PTAppEvents {
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
     this.initCellWindowFocus();
     window.addEventListener("blur", () => {
+      this.searchPromptModifierHeld = false;
       this.historyApplyBlockedKey = null;
       this.presetLeftKeyHeld = false;
       this.clearEditorNavigationHandoff?.();
@@ -506,8 +507,7 @@ class PTAppEvents {
           if (text != null) {
             event.preventDefault();
             const input = this.elSearchPromptInput;
-            delete input.dataset?.navigationInputGuard;
-            delete input.dataset?.navigationInputGuardUntil;
+            this.clearSearchPromptInputGuard();
             this.clearKoreanKeyBuffer?.(input);
             delete input._cellKeyValue;
             input.focus?.({ preventScroll: true });

@@ -2222,6 +2222,71 @@ function promptKey(key,options={}) {
 }
 function promptType(app,keys) {for(const key of keys)app.handleSearchPromptKeyDown(promptKey(key));}
 
+test('releasing the search shortcut allows immediate native input without a keydown', () => {
+  for (const release of [{key:'Control'}, {key:'Meta'}, {key:'Process', code:'KeyF'}]) {
+    const {app, input} = koreanPromptFixture();
+    app.historyApplyBlockedKey = 'f';
+    app.releaseHistorySearchKey(release);
+    app.handleSearchPromptCompositionStart({type:'compositionstart', data:''});
+    for (const text of ['ㅊ', '초', '최']) {
+      input.value = text;
+      app.handleSearchPromptInput({type:'input', inputType:'insertCompositionText', data:text, isComposing:true});
+      assert.equal(input.value, text);
+    }
+    app.handleSearchPromptInput({type:'compositionend', data:'최'});
+    assert.equal(input.value, '최');
+  }
+});
+
+test('an unidentified IME typing key releases the search guard even if shortcut keyup was lost', () => {
+  const {app, input} = koreanPromptFixture('Win32');
+  app.historyApplyBlockedKey = 'f';
+  app.historySearchKeyAt = Date.now();
+  app.handleSearchPromptKeyDown(promptKey('Process', {code:'Unidentified', keyCode:229}));
+  app.handleSearchPromptCompositionStart({type:'compositionstart', data:''});
+  input.value = 'ㅊ';
+  app.handleSearchPromptInput({type:'input', inputType:'insertCompositionText', data:'ㅊ', isComposing:true});
+  assert.equal(input.value, 'ㅊ');
+});
+
+test('a software-composed search only suppresses a replay of its own letter', () => {
+  for (const beforeInput of [true, false]) {
+    const {app, input} = koreanPromptFixture();
+    promptType(app, 'rla');
+    const insert = {inputType:'insertText', data:'ㅊ', isComposing:false, cancelable:true,
+      preventDefault() { assert.fail('fresh input was cancelled'); }};
+    if (beforeInput) app.handleSearchPromptBeforeInput({...insert, type:'beforeinput'});
+    input.value += 'ㅊ';
+    app.handleSearchPromptInput({...insert, type:'input'});
+    assert.equal(input.value, '김ㅊ');
+  }
+});
+
+test('only a C overlapping the opening modifier in a blank prompt starts 최', () => {
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    const {app, input} = koreanPromptFixture();
+    const open = value => {
+      app.historyApplyBlockedKey = 'f';
+      app.historySearchKeyAt = Date.now();
+      app.openSearchPromptModal(0, value);
+      app.releaseHistorySearchKey({key:'f', code:'KeyF', [modifier]:true});
+    };
+    open('');
+    app.handleSearchPromptKeyDown(promptKey('c', {[modifier]:true}));
+    app.releaseHistorySearchKey({key:modifier === 'ctrlKey' ? 'Control' : 'Meta'});
+    promptType(app, 'hl');
+    assert.equal(input.value, '최');
+    for (const initial of ['', '기존']) {
+      open(initial);
+      if (!initial) app.releaseHistorySearchKey({key:modifier === 'ctrlKey' ? 'Control' : 'Meta'});
+      const copy = promptKey('c', {[modifier]:true});
+      app.handleSearchPromptKeyDown(copy);
+      assert.ok(!copy.defaultPrevented);
+      assert.equal(input.value, initial);
+    }
+  }
+});
+
 test('search prompt composes rapid Latin keys as Korean on Windows and Mac regardless of English input state',()=>{
   for(const platform of ['MacIntel','Win32']) {
     const {app,input}=koreanPromptFixture(platform);

@@ -67,15 +67,17 @@ class PTCellInputTools {
         this.historyApplyBlockedKey = null;
       }
     }
-    if ((this.directHistorySearchKeyHeld || this.historyApplyBlockedKey === 'f') &&
-        (isFKey || event.repeat || !event.code || event.code === 'Unidentified')) return;
+    // Some IMEs report Process/229 with no physical code after Ctrl+F.
+    // A dropped shortcut keyup must not discard the new composition.
     const isSearchPromptCleanKey = Boolean(
       input === this.elSearchPromptInput &&
       !event.repeat &&
       !isFKey &&
-      !this.isModeToggleKey?.(event) &&
-      (event.key === 'Process' || event.keyCode === 229)
+      (event.key === 'Process' || event.keyCode === 229) &&
+      !this.isHangulToggleKeyEvent(event)
     );
+    if (!isSearchPromptCleanKey && (this.directHistorySearchKeyHeld || this.historyApplyBlockedKey === 'f') &&
+        (isFKey || event.repeat || !event.code || event.code === 'Unidentified')) return;
     // A fresh physical typing key proves that this cell owns the next input.
     const isTypingKey = isSearchPromptCleanKey ||
       (event.key?.length === 1 && !['Process', 'Unidentified'].includes(event.key)) ||
