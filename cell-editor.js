@@ -217,8 +217,8 @@ class PTCellEditor {
 
   restoreHandledCellKey(input, event) {
     const saved = input._cellKeyValue;
-    if (input._koreanNameOnly && saved?.nativeData == null &&
-        (event.type === "compositionstart" || event.inputType === "insertCompositionText")) {
+    if (input._koreanNameOnly &&
+        (event.type === "compositionstart" || /Composition/.test(event.inputType || ""))) {
       // A new native Korean composition may arrive without a usable keydown.
       // It replaces the software draft instead of replaying its last key.
       delete input._cellKeyValue;

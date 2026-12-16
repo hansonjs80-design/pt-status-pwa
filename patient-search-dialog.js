@@ -26,8 +26,64 @@ class PTPatientSearchDialog {
     const input = this.elSearchPromptInput;
     if (!input) return;
     delete input._guardedInitialValue;
+    delete input._guardInheritedComposition;
     delete input.dataset?.navigationInputGuard;
     delete input.dataset?.navigationInputGuardUntil;
+  }
+
+  shouldAllowFreshSearchPromptInput(input, e) {
+    if (!input || input.dataset?.navigationInputGuard !== 'true') return false;
+    if (input._guardInheritedComposition) return false;
+    const dataLower = String(e?.data ?? '').toLowerCase();
+    const isShortcutFLeak = this.isHistorySearchFKeyBlocked() &&
+      Date.now() - (this.historySearchKeyAt || 0) < 90 &&
+      (dataLower === 'f' || dataLower === 'ㄹ');
+    if (isShortcutFLeak) return false;
+    this.clearSearchPromptInputGuard();
+    return true;
+  }
+
+  normalizeSearchPromptCompletedHangul(input) {
+    if (!input || input.dataset?.nativeComposing === 'true') return;
+    const raw = input.value;
+    if (!raw || !/[\u3131-\u318E]/.test(raw)) return;
+    const assembled = this.assembleHangul(raw);
+    if (assembled === raw) return;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    input.value = assembled;
+    if (Number.isInteger(start) && Number.isInteger(end) && typeof input.setSelectionRange === 'function') {
+      const nextStart = this.assembleHangul(raw.slice(0, start)).length;
+      const nextEnd = this.assembleHangul(raw.slice(0, end)).length;
+      input.setSelectionRange(nextStart, nextEnd);
+    }
+  }
+
+  getSearchPromptPhysicalHangulLetter(e, { allowModifier = false, allowHangulKey = false } = {}) {
+    if (!e || e.altKey) return '';
+    if (!allowModifier && (e.ctrlKey || e.metaKey)) return '';
+    if (/^Key[A-Z]$/.test(e.code || '')) {
+      const ch = e.code.slice(3);
+      return e.shiftKey ? ch : ch.toLowerCase();
+    }
+    if (/^[a-zA-Z]$/.test(e.key || '')) {
+      return e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase();
+    }
+    if (allowHangulKey && typeof e.key === 'string') {
+      const JAMO_TO_KEY = {
+        'ㅂ': 'q', 'ㅃ': 'Q', 'ㅈ': 'w', 'ㅉ': 'W', 'ㄷ': 'e', 'ㄸ': 'E',
+        'ㄱ': 'r', 'ㄲ': 'R', 'ㅅ': 't', 'ㅆ': 'T', 'ㅛ': 'y', 'ㅕ': 'u',
+        'ㅑ': 'i', 'ㅐ': 'o', 'ㅒ': 'O', 'ㅔ': 'p', 'ㅖ': 'P', 'ㅁ': 'a',
+        'ㄴ': 's', 'ㅇ': 'd', 'ㄹ': 'f', 'ㅎ': 'g', 'ㅗ': 'h', 'ㅓ': 'j',
+        'ㅏ': 'k', 'ㅣ': 'l', 'ㅋ': 'z', 'ㅌ': 'x', 'ㅊ': 'c', 'ㅍ': 'v',
+        'ㅠ': 'b', 'ㅜ': 'n', 'ㅡ': 'm'
+      };
+      const mapped = JAMO_TO_KEY[e.key] || '';
+      if (mapped) {
+        return e.shiftKey && /^[qwertop]$/.test(mapped) ? mapped.toUpperCase() : mapped;
+      }
+    }
+    return '';
   }
 
   resetSearchPromptInputState() {
@@ -76,11 +132,11 @@ class PTPatientSearchDialog {
         e.preventDefault?.();
         e.stopPropagation?.();
         e.stopImmediatePropagation?.();
+        this.closeSearchNotFoundModal({ skipFocusRestore: true });
         this.directHistorySearchKeyHeld = false;
         this.directHistorySearchKeyHeldUntil = 0;
         this.historyApplyBlockedKey = "f";
         this.historySearchKeyAt = Date.now();
-        this.closeSearchNotFoundModal();
         this.findActiveCell?.();
         return true;
       }
@@ -95,16 +151,28 @@ class PTPatientSearchDialog {
     }
 
     if (this.elSearchPromptModal?.style?.display !== "flex") return false;
-    if (e.target?.closest?.(".excel-cell") || (this.elFormulaInput && e.target === this.elFormulaInput)) {
+    const fromSheetControl = Boolean(e.target?.closest?.(".excel-cell") || (this.elFormulaInput && e.target === this.elFormulaInput));
+    if (fromSheetControl && this.isSearchShortcut?.(e)) {
       return false;
     }
 
     if (this.isSearchShortcut?.(e)) {
       e.preventDefault?.();
       e.stopPropagation?.();
-      if (!e.repeat && !this.isDirectHistorySearchKeyBlocked(e)) {
-        if (this.searchPromptSubmitting) this.cancelSearchPromptSubmission();
+      if (!e.repeat) {
+        this.searchPromptRequestId = (this.searchPromptRequestId || 0) + 1;
+        if (this.searchPromptSubmitting || this.searchPromptEnterPending) {
+          this.cancelSearchPromptSubmission();
+        }
+        this.directHistorySearchKeyHeld = false;
+        this.directHistorySearchKeyHeldUntil = 0;
+        this.historyApplyBlockedKey = "f";
+        this.historySearchKeyAt = Date.now();
+        this.resetSearchPromptInputState();
+        this.searchPromptModifierHeld = true;
         if (this.elSearchPromptInput) {
+          this.elSearchPromptInput.disabled = false;
+          this.elSearchPromptInput.readOnly = false;
           if (typeof document !== "undefined" && document.activeElement !== this.elSearchPromptInput) {
             this.elSearchPromptInput.focus?.({ preventScroll: true });
           }
@@ -127,13 +195,28 @@ class PTPatientSearchDialog {
     if (e.target === this.elBtnCloseSearchPrompt && isEnter) return false;
 
     const isArrow = rawKey === "ArrowDown" || rawKey === "ArrowUp" || e.code === "ArrowDown" || e.code === "ArrowUp";
-    const isEditOrSubmitKey = !e.ctrlKey && !e.metaKey && !e.altKey && (
+    const overlapLetter = this.searchPromptModifierHeld && !this.elSearchPromptInput?.value &&
+      Date.now() - (this.historySearchKeyAt || 0) < 320 && (e.ctrlKey || e.metaKey) &&
+      !e.altKey && !e.shiftKey && !e.repeat
+      ? this.getSearchPromptPhysicalHangulLetter(e, { allowModifier: true, allowHangulKey: true })
+      : "";
+    const isOverlappingInitial = Boolean(overlapLetter && !["f", "v", "l"].includes(overlapLetter.toLowerCase()));
+    const isEditOrSubmitKey = isOverlappingInitial || (!e.ctrlKey && !e.metaKey && !e.altKey && (
       isEnter || isArrow || rawKey === "Backspace" || rawKey === "Delete" ||
       (typeof e.key === "string" && e.key.length === 1 && !["Process", "Unidentified"].includes(e.key)) ||
       e.key === "Process" || e.keyCode === 229
-    );
+    ));
     if (isEditOrSubmitKey && this.elSearchPromptInput) {
+      e.stopPropagation?.();
+      if (e.target && e.target !== this.elSearchPromptInput &&
+          typeof e.target.blur === "function" &&
+          e.target.matches?.("input, textarea, select, button")) {
+        e.target.blur();
+      }
+      this.elSearchPromptInput.disabled = false;
+      this.elSearchPromptInput.readOnly = false;
       this.elSearchPromptInput.focus?.({ preventScroll: true });
+      e._redirectedToSearchPrompt = true;
       this.handleSearchPromptKeyDown(e);
       return true;
     }
@@ -143,11 +226,12 @@ class PTPatientSearchDialog {
   handleSearchPromptCompositionStart(e) {
     const input = this.elSearchPromptInput;
     if (this.elSearchPromptModal?.style.display !== 'flex') return;
+    this.shouldAllowFreshSearchPromptInput(input, e);
     if (this.blockInheritedNavigationInput?.(input, e, input._guardedInitialValue ?? '')) {
       this.clearKoreanKeyBuffer(input);
       delete input._cellKeyValue;
       input.dataset.nativeComposing = 'false';
-      if (!input._resettingInheritedComposition) {
+      if (input._guardInheritedComposition && !input._resettingInheritedComposition) {
         input._resettingInheritedComposition = true;
         try {
           input.blur?.();
@@ -168,6 +252,7 @@ class PTPatientSearchDialog {
   handleSearchPromptBeforeInput(e) {
     const input = this.elSearchPromptInput;
     if (this.elSearchPromptModal?.style.display !== 'flex') return;
+    this.shouldAllowFreshSearchPromptInput(input, e);
     if (this.blockInheritedNavigationInput?.(input, e, input._guardedInitialValue ?? '')) {
       this.clearKoreanKeyBuffer(input);
       delete input._cellKeyValue;
@@ -184,11 +269,12 @@ class PTPatientSearchDialog {
   handleSearchPromptInput(e) {
     if (this.elSearchPromptModal?.style.display !== 'flex') return;
     const input = this.elSearchPromptInput;
+    this.shouldAllowFreshSearchPromptInput(input, e);
     if (this.blockInheritedNavigationInput?.(input, e, input._guardedInitialValue ?? '')) {
       this.clearKoreanKeyBuffer(input);
       delete input._cellKeyValue;
       input.dataset.nativeComposing = 'false';
-      if ((e.isComposing || /Composition/.test(e.inputType || '')) && !input._resettingInheritedComposition) {
+      if (input._guardInheritedComposition && (e.isComposing || /Composition/.test(e.inputType || '')) && !input._resettingInheritedComposition) {
         input._resettingInheritedComposition = true;
         try {
           input.blur?.();
@@ -206,23 +292,42 @@ class PTPatientSearchDialog {
     const handled = this.restoreHandledCellKey(input, e);
     if (e.type === 'compositionend' || (e.isComposing === false && e.inputType && !/Composition/.test(e.inputType))) {
       input.dataset.nativeComposing = 'false';
+      this.normalizeSearchPromptCompletedHangul(input);
     } else if (e.isComposing && !handled) input.dataset.nativeComposing = 'true';
     this.queueSearchPromptAutocomplete();
   }
 
   handleSearchPromptKoreanKey(e) {
     const input = this.elSearchPromptInput;
+    if (!input) return false;
+    const isModifierOnly = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'HangulMode', 'Hangul', 'ModeChange', 'KanaMode'].includes(e.key) ||
+      ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock', 'Lang1', 'Lang2'].includes(e.code) ||
+      this.isHangulToggleKeyEvent?.(e);
+    if (isModifierOnly) return false;
+
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
-    // A fast first ㅊ can overlap the tail of Ctrl/Cmd+F and arrive as Copy.
-    // Only recover it on the opening modifier press, with nothing to copy.
-    const overlappingC = this.searchPromptModifierHeld && !input.value &&
-      Date.now() - this.historySearchKeyAt < 260 && (e.ctrlKey || e.metaKey) &&
-      !e.altKey && !e.shiftKey && !e.repeat && (e.code === 'KeyC' || /^[cCㅊ]$/.test(e.key));
-    this.searchPromptModifierHeld = false;
-    if (overlappingC) this.clearSearchPromptInputGuard();
+    // A fast first Korean consonant/vowel can overlap the tail of Ctrl/Cmd+F
+    // before the modifier key finishes releasing. Recover any 2-set Hangul key
+    // except Paste (V), Search (F), and Forced-Correction (L) on a blank prompt.
+    const overlapCandidate = this.searchPromptModifierHeld && !input.value &&
+      Date.now() - (this.historySearchKeyAt || 0) < 320 && (e.ctrlKey || e.metaKey) &&
+      !e.altKey && !e.shiftKey && !e.repeat
+      ? this.getSearchPromptPhysicalHangulLetter(e, { allowModifier: true, allowHangulKey: true })
+      : '';
+    const overlappingLetter = overlapCandidate && !['f', 'v', 'l'].includes(overlapCandidate.toLowerCase())
+      ? overlapCandidate.toLowerCase()
+      : '';
+    const redirectedLetter = !overlappingLetter && e._redirectedToSearchPrompt && plain && !e.repeat
+      ? this.getSearchPromptPhysicalHangulLetter(e, { allowHangulKey: true })
+      : '';
+    if (!['Process', 'Unidentified'].includes(e.key) || overlappingLetter || redirectedLetter || e.code) {
+      this.searchPromptModifierHeld = false;
+    }
+    if (overlappingLetter || redirectedLetter) this.clearSearchPromptInputGuard();
     // Use the same two-set composition engine as the name cells. Native IME
-    // composition owns its text; never rewrite a live Korean composition.
-    if ((!plain && !overlappingC) || e.isComposing || e.keyCode === 229) return false;
+    // composition owns its text when targeting the focused input directly.
+    if (!overlappingLetter && !redirectedLetter && (!plain || e.isComposing || e.keyCode === 229)) return false;
+    if ((overlappingLetter || redirectedLetter) && e.isComposing) return false;
     const converted = this.convertEngToHangul(input._engKorBuffer || '');
     const prefix = input._engKorPrefix || '', suffix = input._engKorSuffix || '';
     if (input._engKorBuffer && (input.value !== prefix + converted + suffix ||
@@ -230,7 +335,7 @@ class PTPatientSearchDialog {
       this.clearKoreanKeyBuffer(input);
     }
     const latinKey = /^[a-zA-Z]$/.test(e.key || '') ? this.getCellLetterKey(e) : '';
-    const letter = overlappingC ? 'c' : latinKey;
+    const letter = overlappingLetter || redirectedLetter || latinKey;
     const backspace = e.key === 'Backspace' && input._engKorBuffer;
     if (!letter && !backspace) {
       if (!['Shift','Control','Alt','Meta'].includes(e.key)) {
@@ -262,12 +367,20 @@ class PTPatientSearchDialog {
   handleSearchPromptKeyDown(e) {
     const keyLower = String(e.key || "").toLowerCase();
     const isFKey = e.code === "KeyF" || e.keyCode === 70 || keyLower === "f" || keyLower === "ㄹ";
-    if (this.isSearchShortcut?.(e) || (this.isHistorySearchFKeyBlocked(e) && (isFKey || e.repeat))) {
+    const input = this.elSearchPromptInput;
+    const blockHeldF = this.isHistorySearchFKeyBlocked(e) && (
+      e.repeat ||
+      (isFKey && (
+        this.isDirectHistorySearchKeyBlocked(e) ||
+        input?._guardInheritedComposition ||
+        Date.now() - (this.historySearchKeyAt || 0) < 90
+      ))
+    );
+    if (this.isSearchShortcut?.(e) || blockHeldF) {
       e.preventDefault?.();
       e.stopPropagation?.();
       return;
     }
-    const input = this.elSearchPromptInput;
     if (input) {
       this.releaseNavigationInputGuard?.(input, e);
     }
@@ -294,13 +407,12 @@ class PTPatientSearchDialog {
         const requestId = this.searchPromptRequestId || 0;
         this.searchPromptEnterPending = true;
         this.searchPromptEnterTimer = setTimeout(() => {
-          this.searchPromptEnterPending = false;
-          if ((this.searchPromptRequestId || 0) !== requestId) return;
-          this.elSearchPromptInput.blur?.();
-          if (this.elSearchPromptModal?.style?.display === "flex" &&
-              typeof document !== "undefined" && document.activeElement !== this.elSearchPromptInput) {
-            this.elSearchPromptInput.focus?.({ preventScroll: true });
+          if (!this.searchPromptEnterPending || (this.searchPromptRequestId || 0) !== requestId) {
+            this.searchPromptEnterPending = false;
+            return;
           }
+          this.searchPromptEnterPending = false;
+          this.elSearchPromptInput.blur?.();
           void this.submitSearchPrompt();
         }, 0);
       } else {
@@ -365,12 +477,26 @@ class PTPatientSearchDialog {
     this.searchPromptRequestId = (this.searchPromptRequestId || 0) + 1;
     this.cancelSearchPromptSubmission();
     clearTimeout(this.searchPromptFocusTimer);
+    clearTimeout(this.historyCurrentScrollTimer);
     this.captureHistoryOriginSelection();
     this.searchPromptTargetRowIdx = Number.isInteger(targetRowIdx) ? targetRowIdx : this.findFirstEmptyRowIndex();
-    if (!this.elSearchPromptModal || !this.elSearchPromptInput) return;
+    if (!this.elSearchPromptModal || !this.elSearchPromptInput) {
+      this._searchPromptInheritedComposition = false;
+      return;
+    }
     const activeEditor = typeof document !== "undefined" && document.activeElement?.matches?.(".cell-input-element")
       ? document.activeElement
       : this.elTableBody?.querySelector?.(".cell-input-element:not(.is-armed)");
+    const editorWasComposing = Boolean(
+      activeEditor &&
+      !activeEditor.classList?.contains?.("is-armed") &&
+      (activeEditor.dataset?.composing === "true" ||
+       activeEditor.dataset?.nativeComposing === "true" ||
+       activeEditor._nativeCellComposition ||
+       activeEditor._forcedCorrectionProjection)
+    );
+    const hadInheritedComposition = Boolean(this._searchPromptInheritedComposition || editorWasComposing);
+    this._searchPromptInheritedComposition = false;
     if (activeEditor) {
       if (typeof activeEditor.commitAutocompleteValue === "function" && !activeEditor.classList?.contains?.("is-armed")) {
         activeEditor.commitAutocompleteValue();
@@ -378,12 +504,21 @@ class PTPatientSearchDialog {
         activeEditor.blur?.();
       }
       this.elSheetContainer?.focus?.({ preventScroll: true });
+    } else if (typeof document !== "undefined" &&
+        document.activeElement &&
+        document.activeElement !== document.body &&
+        document.activeElement !== this.elSheetContainer &&
+        document.activeElement !== this.elSearchPromptInput) {
+      document.activeElement.blur?.();
     }
     this.guardNextCellInput = false;
     const includeCurrentDate = document.getElementById('searchIncludeCurrentDate');
     if (includeCurrentDate) includeCurrentDate.checked = Boolean(this.includeCurrentDateSearch);
     this.resetSearchPromptInputState();
     this.searchPromptModifierHeld = this.historyApplyBlockedKey === 'f';
+    this.elSearchPromptInput.disabled = false;
+    this.elSearchPromptInput.readOnly = false;
+    this.elSearchPromptInput.removeAttribute?.("aria-busy");
     this.elSearchPromptInput.lang = "ko";
     const fallbackQuery = this.activeCell?.colKey === "name"
       ? String(this.getCurrentRows()[this.searchPromptTargetRowIdx]?.name ?? "").trim()
@@ -391,6 +526,7 @@ class PTPatientSearchDialog {
     const initialValue = initialQuery ?? fallbackQuery;
     this.elSearchPromptInput.value = initialValue;
     this.elSearchPromptInput._guardedInitialValue = initialValue;
+    this.elSearchPromptInput._guardInheritedComposition = hadInheritedComposition;
     this.elSearchPromptInput.dataset.navigationInputGuard = "true";
     this.elSearchPromptInput.dataset.navigationInputGuardUntil = String(Date.now() + 180);
     const cellName = String(this.getCurrentRows()[this.searchPromptTargetRowIdx]?.name ?? "").trim();
@@ -402,23 +538,40 @@ class PTPatientSearchDialog {
     // letters already typed by a fast user and let the next letter replace them.
     this.elSearchPromptInput.focus();
     this.elSearchPromptInput.select();
+    if (typeof requestAnimationFrame === "function") {
+      const openRequestId = this.searchPromptRequestId;
+      requestAnimationFrame(() => {
+        if (this.searchPromptRequestId !== openRequestId || this.elSearchPromptModal?.style?.display !== "flex") return;
+        if (typeof document !== "undefined" &&
+            document.activeElement !== this.elSearchPromptInput &&
+            !this.elSearchPromptModal.contains?.(document.activeElement)) {
+          this.elSearchPromptInput.focus?.({ preventScroll: true });
+          if (!this.elSearchPromptInput._engKorBuffer &&
+              this.elSearchPromptInput.dataset?.nativeComposing !== "true" &&
+              this.elSearchPromptInput.value === initialValue) {
+            this.elSearchPromptInput.select?.();
+          }
+        }
+      });
+    }
     this.queueSearchPromptAutocomplete();
   }
 
   closeSearchPromptModal({ restoreFocus = true } = {}) {
+    this._searchPromptInheritedComposition = false;
     this.resetSearchPromptInputState();
     this.searchPromptHistoryIndex = null;
     this.searchPromptRequestId = (this.searchPromptRequestId || 0) + 1;
     this.cancelSearchPromptSubmission();
     clearTimeout(this.searchPromptFocusTimer);
+    this.guardNextCellInput = false;
+    this.presetLeftKeyHeld = false;
+    this.leftEditHandoffUntil = 0;
+    this.clearEditorNavigationHandoff?.();
     if (restoreFocus) {
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
       this.historyApplyBlockedKey = null;
-      this.guardNextCellInput = false;
-      this.presetLeftKeyHeld = false;
-      this.leftEditHandoffUntil = 0;
-      this.clearEditorNavigationHandoff?.();
       this.cancelSheetPointerInteraction?.();
     }
     if (!this.elSearchPromptModal) return;
@@ -522,7 +675,8 @@ class PTPatientSearchDialog {
   }
 
   getSearchPromptAutocompleteItems(query) {
-    const value = String(query ?? "").trim();
+    const assembled = typeof this.assembleHangul === "function" ? this.assembleHangul(String(query ?? "")) : String(query ?? "");
+    const value = assembled.trim();
     if (!value) return [];
     return [{ value, typed: true }, ...this.getSearchPromptSuggestions(value)
       .filter(item => item.value.toLowerCase() !== value.toLowerCase())];
@@ -730,7 +884,7 @@ class PTPatientSearchDialog {
     }
   }
 
-  closeSearchNotFoundModal() {
+  closeSearchNotFoundModal({ skipFocusRestore = false } = {}) {
     this._searchNotFoundCleanup?.();
     this._searchNotFoundCleanup = null;
     this.cancelSheetPointerInteraction?.();
@@ -751,6 +905,10 @@ class PTPatientSearchDialog {
     }
     const target = this.searchNotFoundReturnTarget;
     this.searchNotFoundReturnTarget = null;
+    if (skipFocusRestore) {
+      this.historyOriginSelection = undefined;
+      return;
+    }
     const rows = this.getCurrentRows?.() || [];
     let restored = false;
     if (target?.date === this.currentDate) {
@@ -853,13 +1011,22 @@ class PTPatientSearchDialog {
 
   async submitSearchPrompt() {
     if (!this.elSearchPromptInput || this.searchPromptSubmitting) return;
-    const currentTyped = this.elSearchPromptInput.value.trim();
+    const rawTyped = typeof this.assembleHangul === "function"
+      ? this.assembleHangul(this.elSearchPromptInput.value)
+      : this.elSearchPromptInput.value;
+    if (rawTyped !== this.elSearchPromptInput.value && this.elSearchPromptInput.dataset?.nativeComposing !== "true") {
+      this.elSearchPromptInput.value = rawTyped;
+    }
+    const currentTyped = rawTyped.trim();
     if (currentTyped && this._searchPromptACExplicit && this._searchPromptACSuggestions?.[this._searchPromptACIndex] &&
         String(this._searchPromptACSuggestions?.[0]?.value ?? "").trim() === currentTyped) {
       this.elSearchPromptInput.value = this._searchPromptACSuggestions[this._searchPromptACIndex].value;
     }
     // The first option always searches the current input unchanged.
-      const q = this.elSearchPromptInput.value.trim();
+    const finalRaw = typeof this.assembleHangul === "function"
+      ? this.assembleHangul(this.elSearchPromptInput.value)
+      : this.elSearchPromptInput.value;
+    const q = finalRaw.trim();
     const targetIdx = this.searchPromptTargetRowIdx;
     if (!q) {
       if (this.elSearchPromptModal?.style?.display === "flex" &&
@@ -875,15 +1042,19 @@ class PTPatientSearchDialog {
     const cancelled = new Promise(resolve => { submission.cancel = resolve; });
     this.searchPromptSubmission = submission;
     const button = this.elBtnSearchPromptSubmit;
+    const submitButtonWasFocused = Boolean(button && typeof document !== "undefined" && document.activeElement === button);
     if (button && this.searchPromptSubmitLabel === undefined) this.searchPromptSubmitLabel = button.innerHTML;
     if (button) { button.disabled = true; button.textContent = "검색 중"; }
-    if (this.elSearchPromptModal?.style?.display === "flex" &&
-        typeof document !== "undefined" && document.activeElement !== this.elSearchPromptInput) {
+    if (submitButtonWasFocused && this.elSearchPromptModal?.style?.display === "flex") {
       this.elSearchPromptInput.focus?.({ preventScroll: true });
     }
     this.elSearchPromptInput.setAttribute?.("aria-busy", "true");
     try {
       const lookup = this.preparePatientHistorySearch(q, targetIdx, cancelled);
+      if (lookup?.then && this.elSearchPromptModal?.style?.display === "flex" &&
+          typeof document !== "undefined" && document.activeElement !== this.elSearchPromptInput) {
+        this.elSearchPromptInput.focus?.({ preventScroll: true });
+      }
       const { searchStore, exists } = lookup?.then ? await lookup : lookup;
       // Closing or reopening the dialog must invalidate its old async result.
       if (this.searchPromptSubmission !== submission || (this.searchPromptRequestId || 0) !== requestId) return;

@@ -2306,6 +2306,397 @@ test('selected cell row background (.active-row) persists after clearing cell co
     'gender cell row also retains .active-row across idle renderTable()');
 });
 
+test('Ctrl+F preserves every leading Korean consonant across modifier overlap, missing keyup, mixed software/native IME, and consecutive Ctrl+F -> name -> Enter -> Ctrl+F cycles', async () => {
+  let now = 10_000;
+  const origDateNow = Date.now;
+  Date.now = () => now;
+  try {
+    const timers = [];
+    const rafs = [];
+    const docListeners = [];
+    const doc = {
+      activeElement: null,
+      visibilityState: 'visible',
+      documentElement: { classList: { contains: () => false } },
+      body: { tagName: 'BODY', matches: () => false, closest: () => null, blur() {} },
+      hasFocus: () => true,
+      querySelector: () => null,
+      querySelectorAll: sel => sel.includes('.modal-overlay')
+        ? [promptModal, notFoundModal].filter(m => m.style.display === 'flex')
+        : [],
+      getElementById: id => {
+        if (id === 'searchPromptModal') return promptModal;
+        if (id === 'searchPromptInput') return promptInput;
+        if (id === 'searchNotFoundModal') return notFoundModal;
+        if (id === 'btnCloseSearchNotFound') return btnCloseNotFound;
+        if (id === 'searchIncludeCurrentDate') return includeCheckbox;
+        return null;
+      },
+      addEventListener(type, fn, cap) { docListeners.push({ type, fn, cap: Boolean(cap) }); },
+      removeEventListener(type, fn, cap) {
+        const idx = docListeners.findIndex(l => l.type === type && l.fn === fn && l.cap === Boolean(cap));
+        if (idx >= 0) docListeners.splice(idx, 1);
+      },
+      createElement(tag) {
+        const classSet = new Set();
+        const el = {
+          tagName: tag.toUpperCase(),
+          dataset: {},
+          style: {},
+          value: '',
+          disabled: false,
+          readOnly: false,
+          isConnected: true,
+          children: [],
+          selectionStart: 0,
+          selectionEnd: 0,
+          classList: {
+            add(...ns) { ns.forEach(n => classSet.add(n)); },
+            remove(...ns) { ns.forEach(n => classSet.delete(n)); },
+            contains: n => classSet.has(n),
+            toggle(n, f) {
+              const on = f === undefined ? !classSet.has(n) : Boolean(f);
+              if (on) classSet.add(n); else classSet.delete(n);
+              return on;
+            },
+          },
+          setAttribute(k, v) { this[k] = v; },
+          removeAttribute(k) { delete this[k]; },
+          appendChild(c) { this.children.push(c); c.parentElement = this; return c; },
+          append(...cs) { cs.forEach(c => this.appendChild(c)); },
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {},
+          removeEventListener() {},
+          matches(sel) {
+            if (sel.includes('.cell-input-element')) {
+              if (!classSet.has('cell-input-element')) return false;
+              if (sel.includes(':not(.is-armed)') && classSet.has('is-armed')) return false;
+              return true;
+            }
+            return sel.split(',').some(part => part.trim().toUpperCase() === this.tagName);
+          },
+          closest(sel) {
+            let cur = this;
+            while (cur) {
+              if (sel.includes('.modal-overlay') && (cur === promptModal || cur === notFoundModal)) return cur;
+              if (sel.includes('.excel-cell') && cur.classList?.contains?.('excel-cell')) return cur;
+              cur = cur.parentElement;
+            }
+            return null;
+          },
+          focus() { if (!this.disabled) doc.activeElement = this; },
+          blur() { if (doc.activeElement === this) doc.activeElement = doc.body; },
+          select() { this.selectionStart = 0; this.selectionEnd = String(this.value || '').length; },
+          setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+          scrollIntoView() {},
+          remove() { this.isConnected = false; },
+        };
+        return el;
+      },
+    };
+
+    const context = vm.createContext({
+      console,
+      Date,
+      window: { innerWidth: 1200, innerHeight: 800, addEventListener() {}, getComputedStyle: () => ({ display: 'none' }) },
+      document: doc,
+      navigator: { platform: 'Win32', userAgent: 'Windows NT 10.0' },
+      localStorage: { getItem: () => null, setItem() {} },
+      requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; },
+      setTimeout: fn => { timers.push(fn); return timers.length; },
+      clearTimeout() {},
+    });
+    vm.runInContext(`${source}\nglobalThis.PTApp = PTApp;`, context);
+    const app = Object.create(context.PTApp.prototype);
+
+    const sheet = doc.createElement('div');
+    sheet.id = 'sheetContainer';
+    const formulaInput = doc.createElement('input');
+    formulaInput.id = 'formulaInput';
+    const searchInput = doc.createElement('input');
+    const btnClearSearch = doc.createElement('button');
+
+    const promptModal = doc.createElement('div');
+    promptModal.style.display = 'none';
+    const promptInput = doc.createElement('input');
+    const includeCheckbox = doc.createElement('input');
+    const btnSubmit = doc.createElement('button');
+    const btnClosePrompt = doc.createElement('button');
+    promptModal.contains = el => [promptModal, promptInput, includeCheckbox, btnSubmit, btnClosePrompt].includes(el);
+
+    const notFoundModal = doc.createElement('div');
+    notFoundModal.style.display = 'none';
+    const btnCloseNotFound = doc.createElement('button');
+    notFoundModal.contains = el => [notFoundModal, btnCloseNotFound].includes(el);
+
+    const cellNo = doc.createElement('td');
+    cellNo.classList.add('excel-cell');
+    cellNo.dataset = { row: '0', col: 'no', colIdx: '0', colLetter: 'A', excelRow: '3' };
+    const armedInput = doc.createElement('input');
+    armedInput.classList.add('cell-input-element', 'is-armed');
+    cellNo.appendChild(armedInput);
+    cellNo.querySelector = sel => sel.includes('input') ? armedInput : null;
+
+    const crossCell = doc.createElement('td');
+    crossCell.classList.add('excel-cell', 'cross-date-cell');
+    crossCell.dataset = { crossIdx: '0', crossCol: 'specialNote', crossColIdx: '9' };
+    const crossTr = doc.createElement('tr');
+    crossTr.classList.add('excel-row', 'cross-date-row');
+    crossTr.dataset = { crossIdx: '0' };
+    crossTr.appendChild(crossCell);
+
+    const tbody = {
+      querySelector: sel => {
+        if (sel.includes('data-row="0"') && sel.includes('data-col="no"')) {
+          return sel.endsWith('input') ? armedInput : cellNo;
+        }
+        if (sel.includes('data-cross-idx="0"')) return sel.includes('.cross-date-row') ? crossTr : crossCell;
+        return null;
+      },
+      querySelectorAll: sel => {
+        if (sel.includes('.cross-date-cell')) return [crossCell];
+        if (sel.includes('.cross-date-row')) return [crossTr];
+        return [];
+      },
+    };
+
+    const todayRows = [{ no: '1', gender: '', chartNo: '', name: '', part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '' }];
+    const historyStore = {
+      '2026-11-20': [
+        { gender: 'M', chartNo: '101', name: '김철수', part: '허리', prescription: '기본' },
+        { gender: 'F', chartNo: '102', name: '박영희', part: '목', prescription: '기본' },
+        { gender: 'M', chartNo: '103', name: '류현진', part: '어깨', prescription: '기본' },
+        { gender: 'F', chartNo: '104', name: '최수진', part: '무릎', prescription: '기본' },
+      ],
+      '2026-12-16': todayRows,
+    };
+
+    Object.assign(app, {
+      currentDate: '2026-12-16',
+      dataStore: historyStore,
+      activeCell: { rowIdx: 0, colKey: 'no' },
+      selectedRowIdx: 0,
+      selectedColKey: 'no',
+      includeCurrentDateSearch: false,
+      elSheetContainer: sheet,
+      elTableBody: tbody,
+      elFormulaInput: formulaInput,
+      elSearchInput: searchInput,
+      elBtnClearSearch: btnClearSearch,
+      elCellAddress: { textContent: '' },
+      elSelectedCellCoords: { textContent: '' },
+      elSearchPromptModal: promptModal,
+      elSearchPromptInput: promptInput,
+      elBtnSearchPromptSubmit: btnSubmit,
+      elBtnCloseSearchPrompt: btnClosePrompt,
+      elSearchNotFoundModal: notFoundModal,
+      elBtnCloseSearchNotFound: btnCloseNotFound,
+      getCurrentRows: () => todayRows,
+      getSearchDataStore: () => historyStore,
+      getSearchCutoffDate: () => null,
+      getSearchPromptSuggestions: () => [],
+      loadSearchHistory: async () => false,
+      clearHeaderSelections() {},
+      restoreCurrentTableHeader() {},
+      syncMainColumnWidths() {},
+      ensureCurrentCellVisible() {},
+      highlightCell() {},
+      startHistoryNoteEdit() {},
+      showSaveIndicator() {},
+      renderCrossDateSection({ selectLatestHistory } = {}) {
+        app.crossDateResults = [...(app.allCrossDateMatchedRows || [])];
+        if (selectLatestHistory && app.crossDateResults.length) {
+          app.selectCrossDateRow(app.crossDateResults.length - 1);
+        }
+      },
+    });
+
+    const mkKey = (key, opts = {}) => ({
+      type: 'keydown',
+      key,
+      code: /^[a-zA-Z]$/.test(key) ? 'Key' + key.toUpperCase() : (opts.code || key),
+      keyCode: opts.keyCode ?? 0,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      isComposing: false,
+      defaultPrevented: false,
+      target: opts.target || doc.activeElement || sheet,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+      ...opts,
+    });
+
+    // 1. All leading Korean initial consonants survive opening Ctrl/Cmd overlap AND modifier repeat
+    const consonantCases = [
+      ['r', 'KeyR', 'ㄱ', 'la', '김'],
+      ['q', 'KeyQ', 'ㅂ', 'kr', '박'],
+      ['d', 'KeyD', 'ㅇ', 'l', '이'],
+      ['w', 'KeyW', 'ㅈ', 'jd', '정'],
+      ['t', 'KeyT', 'ㅅ', 'ls', '신'],
+      ['g', 'KeyG', 'ㅎ', 'ks', '한'],
+      ['s', 'KeyS', 'ㄴ', 'ka', '남'],
+      ['e', 'KeyE', 'ㄷ', 'h', '도'],
+      ['a', 'KeyA', 'ㅁ', 'ns', '문'],
+      ['c', 'KeyC', 'ㅊ', 'hl', '최'],
+      ['z', 'KeyZ', 'ㅋ', 'h', '코'],
+      ['x', 'KeyX', 'ㅌ', 'o', '태'],
+    ];
+    for (const modifier of ['ctrlKey', 'metaKey']) {
+      for (const [latin, code, jamo, rest, expected] of consonantCases) {
+        // Variant A: Latin key event while modifier is still held, preceded by modifier repeat
+        app.handleGlobalKeyDown(mkKey('f', { code: 'KeyF', [modifier]: true, target: sheet }));
+        assert.equal(promptModal.style.display, 'flex');
+        app.releaseHistorySearchKey({ key: 'f', code: 'KeyF', [modifier]: true });
+        // Modifier repeat must NOT wipe searchPromptModifierHeld
+        app.handleSearchPromptKeyDown(mkKey(modifier === 'ctrlKey' ? 'Control' : 'Meta', {
+          code: modifier === 'ctrlKey' ? 'ControlLeft' : 'MetaLeft',
+          [modifier]: true,
+          repeat: true,
+          target: promptInput,
+        }));
+        app.handleSearchPromptKeyDown(mkKey(latin, { code, [modifier]: true, target: promptInput }));
+        assert.equal(promptInput.value, jamo, `leading ${jamo} (${code}) must not drop on ${modifier} overlap`);
+        app.releaseHistorySearchKey({ key: modifier === 'ctrlKey' ? 'Control' : 'Meta' });
+        for (const ch of rest) app.handleSearchPromptKeyDown(mkKey(ch, { target: promptInput }));
+        assert.equal(promptInput.value, expected);
+        app.closeSearchPromptModal();
+
+        // Variant B: Windows IME Process/229 on initial consonant overlapping modifier, followed by native IME vowel/final
+        app.handleGlobalKeyDown(mkKey('f', { code: 'KeyF', [modifier]: true, target: sheet }));
+        app.handleSearchPromptKeyDown(mkKey('Process', { code, keyCode: 229, [modifier]: true, target: promptInput }));
+        assert.equal(promptInput.value, jamo, `Windows Process/229 leading ${jamo} must not drop on ${modifier} overlap`);
+        app.releaseHistorySearchKey({ key: modifier === 'ctrlKey' ? 'Control' : 'Meta' });
+        const vowelPart = app.convertEngToHangul(rest);
+        app.handleSearchPromptCompositionStart({ type: 'compositionstart', data: '' });
+        promptInput.value = jamo + vowelPart;
+        app.handleSearchPromptInput({ type: 'input', inputType: 'insertCompositionText', data: vowelPart, isComposing: true });
+        // Even before compositionend, autocomplete items must assemble mixed jamo + vowel cleanly
+        assert.equal(app.getSearchPromptAutocompleteItems(promptInput.value)[0]?.value, expected);
+        app.handleSearchPromptInput({ type: 'compositionend', data: vowelPart });
+        assert.equal(promptInput.value, expected, `mixed software ${jamo} + native IME ${vowelPart} must assemble to ${expected}`);
+        app.closeSearchPromptModal();
+      }
+
+      // Ctrl/Cmd+V paste on empty prompt must NOT be hijacked as Korean 'ㅍ'
+      app.handleGlobalKeyDown(mkKey('f', { code: 'KeyF', [modifier]: true, target: sheet }));
+      const pasteKey = mkKey('v', { code: 'KeyV', [modifier]: true, target: promptInput });
+      app.handleSearchPromptKeyDown(pasteKey);
+      assert.equal(pasteKey.defaultPrevented, false, 'Ctrl/Cmd+V paste must remain native paste');
+      assert.equal(promptInput.value, '');
+      app.closeSearchPromptModal();
+    }
+
+    // 2. Immediate native Korean IME input right after Cmd+F (even when macOS swallowed KeyF keyup and Meta keyup has not arrived yet)
+    app.handleGlobalKeyDown(mkKey('f', { code: 'KeyF', metaKey: true, target: sheet }));
+    assert.equal(promptInput.dataset.navigationInputGuard, 'true');
+    app.handleSearchPromptCompositionStart({ type: 'compositionstart', data: '' });
+    promptInput.value = 'ㄱ';
+    app.handleSearchPromptBeforeInput({ type: 'beforeinput', inputType: 'insertCompositionText', data: 'ㄱ', isComposing: true });
+    app.handleSearchPromptInput({ type: 'input', inputType: 'insertCompositionText', data: 'ㄱ', isComposing: true });
+    assert.equal(promptInput.value, 'ㄱ', 'fresh native Korean initial consonant must never be wiped when no cell was composing');
+    promptInput.value = '김';
+    app.handleSearchPromptInput({ type: 'compositionend', data: '김' });
+    assert.equal(promptInput.value, '김');
+    app.closeSearchPromptModal();
+
+    // Typing initial 'ㄹ' ('류') 100ms after Cmd+F when macOS dropped KeyF keyup works without dropping 'ㄹ'
+    app.handleGlobalKeyDown(mkKey('f', { code: 'KeyF', metaKey: true, target: sheet }));
+    now += 100;
+    app.handleSearchPromptKeyDown(mkKey('f', { code: 'KeyF', keyCode: 70, target: promptInput }));
+    app.handleSearchPromptKeyDown(mkKey('b', { code: 'KeyB', target: promptInput }));
+    assert.equal(promptInput.value, '류', 'initial ㄹ in 류 must not be swallowed when typing after Cmd+F');
+    app.closeSearchPromptModal();
+
+    // 3. Consecutive Ctrl+F cycles: Ctrl+F -> Korean name -> IME Enter -> consecutive Ctrl+F (found, background refresh, not found, pending, and drifted focus)
+    // Cycle 3A: Round 1 finds '김철수' via IME Enter -> sets crossDateSelection & formulaInput.readOnly = true -> consecutive Ctrl+F
+    app.handleGlobalKeyDown(mkKey('f', { code: 'KeyF', ctrlKey: true, target: sheet }));
+    app.releaseHistorySearchKey({ key: 'Control', code: 'ControlLeft' });
+    promptInput.value = '김철수';
+    promptInput.dataset.nativeComposing = 'true';
+    timers.length = 0;
+    app.handleSearchPromptKeyDown(mkKey('Process', { code: 'Enter', keyCode: 229, isComposing: true, target: promptInput }));
+    while (timers.length) timers.shift()();
+    assert.equal(promptModal.style.display, 'none');
+    assert.equal(searchInput.value, '김철수');
+    assert.ok(app.crossDateSelection, 'first search selects matching history row');
+    assert.equal(formulaInput.readOnly, true);
+
+    // Consecutive Ctrl+F right after Enter!
+    now += 40;
+    const secondOpen = mkKey('f', { code: 'KeyF', ctrlKey: true, target: sheet });
+    app.handleSearchModalGlobalKeyDown(secondOpen) || app.handleGlobalKeyDown(secondOpen);
+    assert.equal(promptModal.style.display, 'flex', 'consecutive Ctrl+F opens search prompt modal');
+    assert.equal(doc.activeElement, promptInput, 'consecutive Ctrl+F focuses searchPromptInput');
+    assert.equal(promptInput.value, '', 'consecutive Ctrl+F from history row starts empty for next patient');
+
+    // Background searchAllDates / selectCrossDateCell completing while 2nd search prompt is open MUST NOT steal focus!
+    app.searchAllDates('김철수', undefined, { preserveCurrentSelection: true });
+    assert.equal(doc.activeElement, promptInput, 'background searchAllDates refresh must never steal focus from open search prompt');
+
+    // Even if focus transiently drifted to readOnly formulaInput or armed cell input, first Korean key (Windows Process/229 or macOS Hangul) routes cleanly into searchPromptInput!
+    doc.activeElement = formulaInput;
+    const driftedKey = mkKey('Process', { code: 'KeyQ', keyCode: 229, target: formulaInput });
+    assert.equal(app.handleSearchModalGlobalKeyDown(driftedKey), true);
+    assert.equal(doc.activeElement, promptInput);
+    assert.equal(promptInput.value, 'ㅂ', 'first Korean consonant typed while focus was on readOnly formulaInput is recovered into promptInput');
+    app.releaseHistorySearchKey({ key: 'Control', code: 'ControlLeft' });
+    for (const ch of 'krdudgml') app.handleSearchPromptKeyDown(mkKey(ch, { target: promptInput }));
+    assert.equal(promptInput.value, '박영희');
+
+    // Submit Round 2 ('박영희') via IME Enter, then Round 3 searches a non-existent name ('없는환자') -> consecutive Ctrl+F directly on #searchNotFoundModal!
+    timers.length = 0;
+    app.handleSearchPromptKeyDown(mkKey('Process', { code: 'Enter', keyCode: 229, isComposing: true, target: promptInput }));
+    while (timers.length) timers.shift()();
+    assert.equal(promptModal.style.display, 'none');
+    assert.equal(searchInput.value, '박영희');
+
+    now += 30;
+    const thirdOpen = mkKey('f', { code: 'KeyF', ctrlKey: true, target: sheet });
+    app.handleSearchModalGlobalKeyDown(thirdOpen) || app.handleGlobalKeyDown(thirdOpen);
+    app.releaseHistorySearchKey({ key: 'Control', code: 'ControlLeft' });
+    promptInput.value = '없는환자';
+    await app.submitSearchPrompt();
+    assert.equal(notFoundModal.style.display, 'flex');
+
+    // Consecutive Ctrl+F while #searchNotFoundModal is open, immediately followed by overlapping Ctrl + 'ㅊ' ('최수진')
+    now += 30;
+    const fourthOpen = mkKey('f', { code: 'KeyF', ctrlKey: true, target: btnCloseNotFound });
+    assert.equal(app.handleSearchModalGlobalKeyDown(fourthOpen), true);
+    assert.equal(notFoundModal.style.display, 'none');
+    assert.equal(promptModal.style.display, 'flex');
+    assert.equal(doc.activeElement, promptInput);
+    assert.equal(app.searchPromptModifierHeld, true, 'Ctrl+F from searchNotFoundModal preserves searchPromptModifierHeld');
+    app.handleSearchPromptKeyDown(mkKey('c', { code: 'KeyC', ctrlKey: true, target: promptInput }));
+    app.releaseHistorySearchKey({ key: 'Control', code: 'ControlLeft' });
+    for (const ch of 'hltnwls') app.handleSearchPromptKeyDown(mkKey(ch, { target: promptInput }));
+    assert.equal(promptInput.value, '최수진');
+
+    // Cycle 3B: Consecutive Ctrl+F while IME Enter timer (searchPromptEnterPending) is still queued cancels pending Enter and accepts new input
+    timers.length = 0;
+    app.handleSearchPromptKeyDown(mkKey('Process', { code: 'Enter', keyCode: 229, isComposing: true, target: promptInput }));
+    assert.equal(app.searchPromptEnterPending, true);
+    now += 20;
+    const fifthOpen = mkKey('f', { code: 'KeyF', ctrlKey: true, target: promptInput });
+    assert.equal(app.handleSearchModalGlobalKeyDown(fifthOpen), true);
+    assert.equal(app.searchPromptEnterPending, false, 'consecutive Ctrl+F cancels pending IME Enter timer');
+    while (timers.length) timers.shift()();
+    assert.equal(promptModal.style.display, 'flex', 'cancelled Enter timer must not close reopened prompt');
+    promptInput.value = '';
+    app.handleSearchPromptKeyDown(mkKey('r', { code: 'KeyR', ctrlKey: true, target: promptInput }));
+    app.releaseHistorySearchKey({ key: 'Control', code: 'ControlLeft' });
+    for (const ch of 'lacjftn') app.handleSearchPromptKeyDown(mkKey(ch, { target: promptInput }));
+    assert.equal(promptInput.value, '김철수');
+  } finally {
+    Date.now = origDateNow;
+  }
+});
+
+
 
 
 

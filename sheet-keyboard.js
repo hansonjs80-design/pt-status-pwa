@@ -319,6 +319,13 @@ class PTSheetKeyboard {
           const colKey = cell?.dataset?.col || this.activeCell?.colKey;
           if ((cellInput || formulaEditor) && colKey !== "name") {
             const rowIdx = this.activeCell?.rowIdx ?? Number(cell?.dataset?.row);
+            this._searchPromptInheritedComposition = Boolean(
+              e.target && !e.target.classList?.contains?.("is-armed") &&
+              (e.target.dataset?.composing === "true" ||
+               e.target.dataset?.nativeComposing === "true" ||
+               e.target._nativeCellComposition ||
+               e.target._forcedCorrectionProjection)
+            );
             if (typeof e.target?.commitAutocompleteValue === "function" && !e.target.classList?.contains?.("is-armed")) {
               e.target.commitAutocompleteValue();
             } else {
@@ -412,11 +419,18 @@ class PTSheetKeyboard {
       else if (isCtrlOrMeta && keyLower === "c") this.copySelection();
       else if (isCtrlOrMeta && keyLower === "v") return; // Let native paste deliver text and HTML to the shared paste handler.
       else if (this.isSearchShortcut(e)) {
-        const keys = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote", "visitTime"];
-        const value = String(this.crossDateResults[selection.endRow][keys[selection.endCol]] ?? "").trim();
-        this.historyApplyBlockedKey = "f";
-        if (keys[selection.endCol] === "name") this.openSearchPromptModal(this.historyApplyTarget?.rowIdx, value);
-        else this.openSearchPromptModal(this.historyApplyTarget?.rowIdx, "");
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat && !(this.isDirectHistorySearchKeyBlocked ? this.isDirectHistorySearchKeyBlocked(e) : this.directHistorySearchKeyHeld)) {
+          const keys = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote", "visitTime"];
+          const selectedKey = keys[selection.endCol];
+          const value = String(this.crossDateResults?.[selection.endRow]?.[selectedKey] ?? "").trim();
+          this.historyApplyBlockedKey = "f";
+          this.historySearchKeyAt = Date.now();
+          if (selectedKey === "name") this.openSearchPromptModal(this.historyApplyTarget?.rowIdx, value);
+          else this.openSearchPromptModal(this.historyApplyTarget?.rowIdx, "");
+        }
+        return;
       }
       // Ctrl (또는 Cmd) + Shift + ArrowRight: 선택한 셀부터 우측에 내용이 연속으로 있는 셀까지 전체 선택
       else if (isCtrlOrMeta && e.shiftKey && historyEffectiveKey === "ArrowRight") {

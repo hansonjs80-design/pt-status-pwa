@@ -69,11 +69,17 @@ class PTCellInputTools {
     }
     // Some IMEs report Process/229 with no physical code after Ctrl+F.
     // A dropped shortcut keyup must not discard the new composition.
+    const allowPromptFKey = Boolean(
+      input === this.elSearchPromptInput &&
+      !input._guardInheritedComposition &&
+      !this.isDirectHistorySearchKeyBlocked?.(event) &&
+      Date.now() - (this.historySearchKeyAt || 0) >= 90
+    );
     const isSearchPromptCleanKey = Boolean(
       input === this.elSearchPromptInput &&
       !event.repeat &&
-      !isFKey &&
-      (event.key === 'Process' || event.keyCode === 229) &&
+      (!isFKey || allowPromptFKey) &&
+      ((event.key === 'Process' || event.keyCode === 229) || allowPromptFKey) &&
       !this.isHangulToggleKeyEvent(event)
     );
     if (!isSearchPromptCleanKey && (this.directHistorySearchKeyHeld || this.historyApplyBlockedKey === 'f') &&

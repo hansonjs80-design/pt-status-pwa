@@ -882,6 +882,7 @@ class PTTableFormatting {
   }
 
   handleTextFormattingShortcut(event) {
+    if (this.isBlockingModalOpen?.()) return false;
     if (this.usesNativeCellInput() && this.isHangulToggleKeyEvent(event)) return false;
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || event.keyCode === 229) return false;
     const red = event.code === 'KeyG' || event.key?.toLowerCase() === 'g';

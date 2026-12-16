@@ -307,7 +307,7 @@ class PTHistorySearch {
         this.elSelectedCellCoords.textContent = `${cells.length}개 셀 선택`;
         this.elFormulaInput.readOnly = true;
       }
-      this.elSheetContainer?.focus?.({ preventScroll: true });
+      if (!this.isSearchDialogOpen?.()) this.elSheetContainer?.focus?.({ preventScroll: true });
       this.updateHistoryDestinationHighlight();
       return;
     }
@@ -335,7 +335,7 @@ class PTHistorySearch {
         this.selectCrossDateCell(endRow, snapshot.selection.endCol, true);
       }
       this.isSelectingCrossDate = false;
-      if (snapshot.borderOnly) this.elSheetContainer?.focus?.({ preventScroll: true });
+      if (snapshot.borderOnly && !this.isSearchDialogOpen?.()) this.elSheetContainer?.focus?.({ preventScroll: true });
     }
   }
 
@@ -343,7 +343,10 @@ class PTHistorySearch {
     if (this.genderPickerState) this.closeGenderDropdown();
     const previous = this.crossDateSelection;
     const dragging = this.isSelectingCrossDate;
-    document.activeElement?.blur();
+    const searchDialogOpen = Boolean(this.isSearchDialogOpen?.());
+    if (!searchDialogOpen) {
+      document.activeElement?.blur?.();
+    }
     this.clearHeaderSelections();
     this.activeCell = null;
     this.selectedRowIdx = null;
@@ -374,7 +377,9 @@ class PTHistorySearch {
       this.elFormulaInput.value = source[cell.dataset.crossCol] ?? "";
       this.elFormulaInput.readOnly = true;
     }
-    this.elSheetContainer?.focus?.({ preventScroll: true });
+    if (!searchDialogOpen) {
+      this.elSheetContainer?.focus?.({ preventScroll: true });
+    }
     // 확장 선택 중인 드래그를 유지한다. 키보드/초기 선택은 드래그를 시작하지 않는다.
     this.isSelectingCrossDate = Boolean(extend && dragging);
     this.updateHistoryDestinationHighlight();
@@ -619,6 +624,13 @@ class PTHistorySearch {
       this.historyApplyBlockedKey = "f";
       this.historySearchKeyAt = Date.now();
       this.patientSearchDraft = null;
+      this._searchPromptInheritedComposition = Boolean(
+        input && !input.classList?.contains?.("is-armed") &&
+        (input.dataset?.composing === "true" ||
+         input.dataset?.nativeComposing === "true" ||
+         input._nativeCellComposition ||
+         input._forcedCorrectionProjection)
+      );
       if (typeof input?.commitAutocompleteValue === "function" && !input.classList?.contains?.("is-armed")) {
         input.commitAutocompleteValue();
       } else {
@@ -698,6 +710,7 @@ class PTHistorySearch {
   }
 
   searchAllDates(query, originRowIdx, { preserveCurrentSelection = false, scrollToAppliedRow = false, focusCurrentTarget = false, searchStore: preparedSearchStore = null } = {}) {
+    const searchPromptFocus = this.captureSearchPromptFocus?.();
     if (!preserveCurrentSelection || this.historyNotePinnedQuery !== String(query || "").trim().toLowerCase()) {
       this.historyNotePinnedSources = null;
       this.historyNotePinnedQuery = null;
@@ -844,6 +857,7 @@ class PTHistorySearch {
       if (focusCurrentTarget) revealTarget();
       this.historyCurrentScrollTimer = setTimeout(revealTarget, 50);
     }
+    this.restoreSearchPromptFocus?.(searchPromptFocus);
   }
 
 
