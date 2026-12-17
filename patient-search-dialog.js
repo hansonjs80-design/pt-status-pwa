@@ -705,6 +705,11 @@ class PTPatientSearchDialog {
     });
   }
 
+  isSearchPromptAutocompleteEnabled() {
+    // Hide search prompt dropdown suggestions while keeping candidate indexing intact.
+    return false;
+  }
+
   getSearchPromptAutocompleteItems(query) {
     const assembled = typeof this.assembleHangul === "function" ? this.assembleHangul(String(query ?? "")) : String(query ?? "");
     const value = assembled.trim();
@@ -715,6 +720,7 @@ class PTPatientSearchDialog {
 
   updateSearchPromptAutocomplete() {
     this.closeSearchPromptAutocomplete();
+    if (!this.isSearchPromptAutocompleteEnabled?.()) return;
     const input = this.elSearchPromptInput;
     if (!input?.getBoundingClientRect) return;
     const suggestions = this.getSearchPromptAutocompleteItems(input.value);
@@ -779,6 +785,9 @@ class PTPatientSearchDialog {
     // An edited query supersedes an in-flight submission and its selection.
     if (this.searchPromptSubmitting && this.elSearchPromptInput.value.trim() !== this.searchPromptSubmission?.query) this.cancelSearchPromptSubmission();
     this.closeSearchPromptAutocomplete();
+    const hasCustomUpdater = typeof PTApp !== 'undefined' &&
+      this.updateSearchPromptAutocomplete !== PTApp.prototype.updateSearchPromptAutocomplete;
+    if (!this.isSearchPromptAutocompleteEnabled?.() && !hasCustomUpdater) return;
     const requestId = this.searchPromptRequestId;
     this.searchPromptAutocompleteTimer = setTimeout(() => {
       this.searchPromptAutocompleteTimer = null;

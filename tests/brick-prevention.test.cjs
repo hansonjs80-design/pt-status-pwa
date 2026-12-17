@@ -1987,9 +1987,16 @@ test('search dialog opening, Korean IME Escape/Arrow/Enter, focus drift, dropped
     assert.equal(promptModal.style.display, 'none', 'Escape during Korean IME composition must close search prompt immediately');
   }
 
-  // 2. Korean IME ArrowDown + plain ArrowDown replay inside #searchPromptInput moves autocomplete selection strictly 1 step (0 -> 1, not 2)
+  // 2. Search prompt autocomplete dropdown is hidden by default while typing; when explicitly enabled, IME ArrowDown moves strictly 1 step
   app.openSearchPromptModal(0, '');
   promptInput.value = '김';
+  app.queueSearchPromptAutocomplete();
+  app.updateSearchPromptAutocomplete();
+  assert.equal(app.isSearchPromptAutocompleteEnabled(), false, 'search prompt related-name dropdown is hidden by default');
+  assert.equal(app._searchPromptACMenu, null, 'typing in search prompt must not render #searchPromptAutocompleteMenu below input');
+  assert.equal(doc.getElementById('searchPromptAutocompleteMenu'), null);
+
+  app.isSearchPromptAutocompleteEnabled = () => true;
   app.updateSearchPromptAutocomplete();
   assert.equal(app._searchPromptACIndex, 0);
   app.handleSearchPromptKeyDown({ key: 'Process', code: 'ArrowDown', keyCode: 229, isComposing: true, preventDefault() {}, stopPropagation() {} });
@@ -1997,6 +2004,8 @@ test('search dialog opening, Korean IME Escape/Arrow/Enter, focus drift, dropped
   now += 10;
   app.handleSearchPromptKeyDown({ key: 'ArrowDown', code: 'ArrowDown', isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} });
   assert.equal(app._searchPromptACIndex, 1, 'plain IME replay must not jump 2 items in search prompt');
+  delete app.isSearchPromptAutocompleteEnabled;
+  app.closeSearchPromptAutocomplete();
 
   // 3. IME Enter when composition resolves to empty query keeps focus on #searchPromptInput instead of stranding document.body
   timers.length = 0;
