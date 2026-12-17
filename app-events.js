@@ -385,7 +385,69 @@ class PTAppEvents {
       this.initSearchPromptDrag();
       let promptBackdropDown = false;
       this.elSearchPromptModal.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
         promptBackdropDown = e.target === this.elSearchPromptModal;
+        if (promptBackdropDown && this.elSearchPromptModal.style?.display === "flex") {
+          const hitCell = (() => {
+            if (typeof document === "undefined" || typeof document.elementFromPoint !== "function" ||
+                !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return null;
+            const prevDisplay = this.elSearchPromptModal.style.display;
+            this.elSearchPromptModal.style.display = "none";
+            try {
+              const hit = document.elementFromPoint(e.clientX, e.clientY);
+              if (!hit || hit.closest?.("#searchPromptAutocompleteMenu, .modal-overlay, dialog")) return null;
+              const historyCell = hit.closest?.("td.cross-date-cell");
+              if (historyCell) return { kind: "history", cell: historyCell, hit };
+              const dailyCell = hit.closest?.("td.excel-cell[data-row][data-col]");
+              if (dailyCell && !dailyCell.classList?.contains?.("cell-del-action") && !dailyCell.classList?.contains?.("cell-spacer")) {
+                return { kind: "daily", cell: dailyCell, hit };
+              }
+              return null;
+            } finally {
+              this.elSearchPromptModal.style.display = prevDisplay;
+            }
+          })();
+          if (hitCell) {
+            e.preventDefault();
+            promptBackdropDown = false;
+            this.closeSearchPromptModal({ restoreFocus: false });
+            if (!this.elSearchInput?.value?.trim()) {
+              this.historyOriginSelection = undefined;
+            }
+            this.directHistorySearchKeyHeld = false;
+            this.directHistorySearchKeyHeldUntil = 0;
+            this.historyApplyBlockedKey = null;
+            this.cancelSheetPointerInteraction?.();
+            if (hitCell.kind === "history") {
+              this.isCrossDateRowSelected = false;
+              this.elTableBody?.querySelectorAll?.(".cross-date-num").forEach(th => th.classList.remove("selected", "header-active"));
+              this.elTableBody?.querySelectorAll?.(".cross-date-row").forEach(r => r.classList.remove("cross-date-row-selected"));
+              this.selectCrossDateCell(Number(hitCell.cell.dataset.crossIdx), Number(hitCell.cell.dataset.crossColIdx), Boolean(e.shiftKey));
+            } else {
+              const targetRow = Number(hitCell.cell.dataset.row);
+              const targetCol = hitCell.cell.dataset.col;
+              const dropBtn = hitCell.hit?.closest?.(".gender-dropdown-btn");
+              if (dropBtn && targetCol === "gender") {
+                this.selectCell(targetRow, "gender", hitCell.cell, false);
+                this.openGenderDropdown?.(targetRow, hitCell.cell, dropBtn);
+              } else if (e.shiftKey && this.activeCell && hitCell.cell.dataset.colIdx !== undefined) {
+                this.extendCellSelection(targetRow, Number(hitCell.cell.dataset.colIdx));
+              } else {
+                this.selectCell(targetRow, targetCol, hitCell.cell, false);
+                this.focusSelectedCellEditor?.();
+              }
+            }
+            if (this.cloudPullDeferred && !this.pendingSyncDates?.has(this.currentDate) &&
+                !(this.isCellInteractionActive?.() ?? this.isEditingCell())) {
+              this.cloudPullDeferred = false;
+              setTimeout(() => {
+                if (!(this.isCellInteractionActive?.() ?? this.isEditingCell()) && !this.pendingSyncDates?.has(this.currentDate)) {
+                  void this.pullFromCloud?.(this.currentDate, false, { checkVersion: true });
+                }
+              }, 80);
+            }
+          }
+        }
       });
       this.elSearchPromptModal.addEventListener("click", (e) => {
         const shouldClose = promptBackdropDown && e.target === this.elSearchPromptModal;
@@ -480,7 +542,10 @@ class PTAppEvents {
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
       this.historyApplyBlockedKey = null;
+      this.guardNextCellInput = false;
       this.presetLeftKeyHeld = false;
+      this.leftEditHandoffUntil = 0;
+      this.clipboardArrowModifierHandoff = false;
       this.clearEditorNavigationHandoff?.();
     }, true);
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
@@ -653,6 +718,7 @@ class PTAppEvents {
       if (document.visibilityState === 'hidden') this.cancelSheetPointerInteraction();
     });
     document.addEventListener("mouseup", (event) => {
+      this._sheetPointerDownAt = 0;
       this.isSelectingCrossDate = false;
       this._isRowDragging = false;
       this._rowDragAnchor = undefined;
@@ -679,6 +745,7 @@ class PTAppEvents {
   }
 
   cancelSheetPointerInteraction() {
+    this._sheetPointerDownAt = 0;
     this.columnDragAnchor = null;
     this.endColumnResize?.();
     this.cancelHighlightStroke?.();

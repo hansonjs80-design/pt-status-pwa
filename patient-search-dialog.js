@@ -559,6 +559,7 @@ class PTPatientSearchDialog {
 
   closeSearchPromptModal({ restoreFocus = true } = {}) {
     this._searchPromptInheritedComposition = false;
+    this._cancelSearchPromptDrag?.();
     this.resetSearchPromptInputState();
     this.searchPromptHistoryIndex = null;
     this.searchPromptRequestId = (this.searchPromptRequestId || 0) + 1;
@@ -567,6 +568,7 @@ class PTPatientSearchDialog {
     this.guardNextCellInput = false;
     this.presetLeftKeyHeld = false;
     this.leftEditHandoffUntil = 0;
+    this.clipboardArrowModifierHandoff = false;
     this.clearEditorNavigationHandoff?.();
     if (restoreFocus) {
       this.directHistorySearchKeyHeld = false;
@@ -581,16 +583,36 @@ class PTPatientSearchDialog {
       document.activeElement?.blur?.();
     }
     this.elSearchPromptModal.style.display = "none";
+    if (!this._recordsRestorePending && typeof document !== "undefined") {
+      const appShell = document.querySelector?.(".excel-app");
+      if (appShell?.inert) appShell.inert = false;
+      const sections = document.querySelectorAll?.(".excel-ribbon, .formula-bar, .excel-workspace") || [];
+      for (const section of sections) {
+        if (section?.inert) section.inert = false;
+      }
+    }
     if (!restoreFocus) return;
+    const scheduleDeferredPull = () => {
+      if (this.cloudPullDeferred && !this.pendingSyncDates?.has(this.currentDate) &&
+          !(this.isCellInteractionActive?.() ?? this.isEditingCell())) {
+        this.cloudPullDeferred = false;
+        setTimeout(() => {
+          if (!(this.isCellInteractionActive?.() ?? this.isEditingCell()) && !this.pendingSyncDates?.has(this.currentDate)) {
+            void this.pullFromCloud?.(this.currentDate, false, { checkVersion: true });
+          }
+        }, 80);
+      }
+    };
     const activeSearch = Boolean(this.elSearchInput?.value?.trim());
     if (!activeSearch && this.historyOriginSelection !== undefined) {
       this.restoreHistoryOriginSelection?.();
+      scheduleDeferredPull();
       return;
     }
     if (this.activeCell && this.activeCell.colKey !== "gender") {
       const { rowIdx, colKey } = this.activeCell;
       const cell = this.elTableBody?.querySelector?.(`[data-row="${rowIdx}"][data-col="${colKey}"]`);
-      if (cell && typeof cell.querySelector === "function" && !cell.querySelector("input")) {
+      if (cell && typeof cell.querySelector === "function" && !cell.querySelector('input:not([data-committed="true"])')) {
         this.startInlineEdit?.(rowIdx, colKey, cell, true);
       }
     }
@@ -599,9 +621,11 @@ class PTPatientSearchDialog {
       if (typeof document !== "undefined" && document.activeElement === this.elSearchPromptInput) {
         this.elSheetContainer?.focus({ preventScroll: true });
       }
+      scheduleDeferredPull();
       return;
     }
     this.elSheetContainer?.focus({ preventScroll: true });
+    scheduleDeferredPull();
   }
 
   positionSearchPrompt(left, top) {
@@ -666,6 +690,13 @@ class PTPatientSearchDialog {
           document.activeElement !== this.elSearchPromptInput) {
         this.elSearchPromptInput?.focus?.({ preventScroll: true });
       }
+    };
+    this._cancelSearchPromptDrag = () => {
+      if (drag) {
+        try { header.releasePointerCapture?.(drag.id); } catch (_) {}
+        drag = null;
+      }
+      header.classList.remove("is-dragging");
     };
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) header.addEventListener(event, finish);
     window.addEventListener("resize", () => {
@@ -848,9 +879,12 @@ class PTPatientSearchDialog {
       date: this.currentDate, row: fromPatientCell ? row : null, rowIdx: targetRowIdx,
       colKey: fromPatientCell ? colKey : "name", fromPatientCell
     };
-    const modal = document.getElementById?.("searchNotFoundModal");
-    const msgEl = document.getElementById?.("searchNotFoundMessage");
-    const btnClose = document.getElementById?.("btnCloseSearchNotFound");
+    const modal = this.elSearchNotFoundModal ||
+      (typeof document !== "undefined" ? document.getElementById?.("searchNotFoundModal") : null);
+    const msgEl = this.elSearchNotFoundMessage ||
+      (typeof document !== "undefined" ? document.getElementById?.("searchNotFoundMessage") : null);
+    const btnClose = this.elBtnCloseSearchNotFound ||
+      (typeof document !== "undefined" ? document.getElementById?.("btnCloseSearchNotFound") : null);
 
     if (msgEl) msgEl.textContent = message;
 
@@ -896,12 +930,16 @@ class PTPatientSearchDialog {
     this.leftEditHandoffUntil = 0;
     this.clearEditorNavigationHandoff?.();
     this.clipboardArrowModifierHandoff = false;
-    const modal = document.getElementById?.("searchNotFoundModal");
+    const domModal = typeof document !== "undefined" ? document.getElementById?.("searchNotFoundModal") : null;
+    const modal = this.elSearchNotFoundModal || domModal;
     if (modal) {
       if (typeof document !== "undefined" && modal.contains?.(document.activeElement)) {
         document.activeElement.blur?.();
       }
       modal.style.display = "none";
+    }
+    if (domModal && domModal !== modal) {
+      domModal.style.display = "none";
     }
     const target = this.searchNotFoundReturnTarget;
     this.searchNotFoundReturnTarget = null;

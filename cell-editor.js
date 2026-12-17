@@ -351,8 +351,9 @@ class PTCellEditor {
 
   startInlineEdit(rowIdx, colKey, cellElement, armed = false, historyEdit = null) {
     // Background selection restoration must not take focus from an open editor or search dialog.
-    if (armed && (this.isSearchDialogOpen?.() || this.elSearchPromptModal?.style.display === 'flex' ||
-        (typeof document !== 'undefined' && document.activeElement?.closest?.('#forcedCorrectionModal')))) return;
+    const fcModal = typeof document !== "undefined" ? document.activeElement?.closest?.("#forcedCorrectionModal") : null;
+    const fcModalOpen = Boolean(fcModal && fcModal.style?.display !== "none");
+    if (armed && (this.isSearchDialogOpen?.() || this.elSearchPromptModal?.style.display === 'flex' || fcModalOpen)) return;
     if (!armed && !historyEdit) void this.loadSearchHistory();
     if (colKey === "gender") {
       const dropBtn = cellElement.querySelector(".gender-dropdown-btn");
@@ -368,37 +369,52 @@ class PTCellEditor {
     const existingEditor = cellElement.querySelector("input");
     if (existingEditor) {
       if (typeof document !== "undefined" && document.activeElement !== existingEditor &&
-          existingEditor.dataset?.nativeComposing === "true") {
+          (existingEditor.dataset?.nativeComposing === "true" || existingEditor.dataset?.composing === "true")) {
+        existingEditor._resetEditorComposing?.();
         existingEditor.dataset.nativeComposing = "false";
         existingEditor.dataset.composing = "false";
       }
-      if (!armed) {
-        // Enter/double-click activates this selection; it must not undo a
-        // language toggle already made while its border was selected.
-        existingEditor._inputLanguage = this.getCellInputLanguage(colKey);
-        existingEditor._engKorBuffer = "";
-        existingEditor._engKorPrefix = "";
-        existingEditor._engKorSuffix = "";
-        delete existingEditor._cellKeyValue;
+      if (armed && !existingEditor.classList?.contains?.("is-armed")) {
+        // An activated editor already stripped the cell's rendered text nodes.
+        // Keep it active when focused; otherwise commit and repaint before re-arming.
+        if (typeof document !== "undefined" && document.activeElement === existingEditor) {
+          return;
+        }
+        if (typeof existingEditor.commitAutocompleteValue === "function") {
+          existingEditor.commitAutocompleteValue();
+        } else {
+          existingEditor.blur?.();
+          if (existingEditor.isConnected) existingEditor.remove?.();
+        }
       } else {
-        existingEditor._inputLanguage = this.getCellInputLanguage(colKey);
-      }
-      if (!armed && existingEditor.dataset.nativeComposing !== "true") {
-        delete existingEditor.dataset.navigationInputGuard;
-        delete existingEditor.dataset.navigationInputGuardUntil;
-        this.activateNativeEditor(existingEditor);
-        existingEditor.focus({ preventScroll: true });
-        existingEditor.setSelectionRange(existingEditor.value.length, existingEditor.value.length);
-      } else if (armed) {
-        if (existingEditor.dataset.nativeComposing !== "true") {
-          existingEditor.classList.add("is-armed");
-          existingEditor.dataset.composing = "false";
+        if (!armed) {
+          // Enter/double-click activates this selection; it must not undo a
+          // language toggle already made while its border was selected.
+          existingEditor._inputLanguage = this.getCellInputLanguage(colKey);
+          existingEditor._engKorBuffer = "";
+          existingEditor._engKorPrefix = "";
+          existingEditor._engKorSuffix = "";
+          delete existingEditor._cellKeyValue;
+        } else {
+          existingEditor._inputLanguage = this.getCellInputLanguage(colKey);
         }
-        if (document.activeElement !== existingEditor) {
+        if (!armed && existingEditor.dataset.nativeComposing !== "true") {
+          delete existingEditor.dataset.navigationInputGuard;
+          delete existingEditor.dataset.navigationInputGuardUntil;
+          this.activateNativeEditor(existingEditor);
           existingEditor.focus({ preventScroll: true });
+          existingEditor.setSelectionRange(existingEditor.value.length, existingEditor.value.length);
+        } else if (armed) {
+          if (existingEditor.dataset.nativeComposing !== "true") {
+            existingEditor.classList.add("is-armed");
+            existingEditor.dataset.composing = "false";
+          }
+          if (document.activeElement !== existingEditor) {
+            existingEditor.focus({ preventScroll: true });
+          }
         }
+        return;
       }
-      return;
     }
     if (cellElement.querySelector("select")) return;
 
@@ -477,6 +493,12 @@ class PTCellEditor {
     let _hangulRepairTimer = null;
     let isCommitted = false;
     let composing = false;
+    input._resetEditorComposing = () => {
+      composing = false;
+      input.dataset.composing = "false";
+      input.dataset.nativeComposing = "false";
+      delete input._nativeCellComposition;
+    };
     input.onInputLanguageToggle = () => { composing = false; };
     const queueAutocomplete = (delay) => {
       if (!this.isCellAutocompleteEnabled(colKey) || ["gender", "writer", "no"].includes(colKey)) return;

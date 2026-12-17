@@ -2696,6 +2696,381 @@ test('Ctrl+F preserves every leading Korean consonant across modifier overlap, m
   }
 });
 
+test('opening and closing search dialog (Escape, close button, transparent backdrop click on cell, or search-not-found) never bricks cell clicking, typing, or arrow navigation', () => {
+  let now = 50_000;
+  const origDateNow = Date.now;
+  Date.now = () => now;
+  try {
+    let hitTarget = null;
+    const docListeners = [];
+    const timers = [];
+    const doc = {
+      activeElement: null,
+      visibilityState: 'visible',
+      documentElement: { classList: { contains: () => false } },
+      body: null,
+      hasFocus: () => true,
+      elementFromPoint: () => hitTarget,
+      querySelector: sel => {
+        if (sel === '.excel-app') return appShell;
+        for (const tr of tbody.children) {
+          if (sel === `tr[data-row-idx="${tr.dataset?.rowIdx}"]`) return tr;
+          for (const td of tr.children) {
+            if (sel === `.excel-cell[data-row="${td.dataset?.row}"][data-col="${td.dataset?.col}"]`) return td;
+            if (sel === `.excel-cell[data-row="${td.dataset?.row}"][data-col-idx="${td.dataset?.colIdx}"]`) return td;
+          }
+        }
+        return null;
+      },
+      querySelectorAll: sel => {
+        if (sel.includes('.modal-overlay')) {
+          return [promptModal, notFoundModal, fcModal].filter(m => m.style.display === 'flex');
+        }
+        if (sel.includes('.excel-ribbon')) return [workspaceSection];
+        const out = [];
+        for (const tr of tbody.children) {
+          if (sel.includes('.active-row') && tr.classList.contains('active-row')) out.push(tr);
+          for (const ch of tr.children) {
+            if (sel.includes('.cell-focused') && ch.classList.contains('cell-focused')) out.push(ch);
+            if (sel.includes('.header-active') && ch.classList.contains('header-active')) out.push(ch);
+            if (sel.includes('.range-selected') && ch.classList.contains('range-selected')) out.push(ch);
+            if (sel.includes('.cell-fill-handle')) {
+              for (const sub of ch.children) if (sub.classList?.contains?.('cell-fill-handle')) out.push(sub);
+            }
+          }
+        }
+        return out;
+      },
+      getElementById: id => {
+        if (id === 'searchPromptModal') return promptModal;
+        if (id === 'searchPromptInput') return promptInput;
+        if (id === 'searchNotFoundModal') return notFoundModal;
+        if (id === 'btnCloseSearchNotFound') return btnCloseNotFound;
+        if (id === 'forcedCorrectionModal') return fcModal;
+        if (id === 'searchIncludeCurrentDate') return includeCheckbox;
+        if (id === 'btnFontSize') return makeElement('button', doc);
+        return null;
+      },
+      addEventListener(type, fn, cap) { docListeners.push({ type, fn, cap: Boolean(cap) }); },
+      removeEventListener(type, fn, cap) {
+        const idx = docListeners.findIndex(l => l.type === type && l.fn === fn && l.cap === Boolean(cap));
+        if (idx >= 0) docListeners.splice(idx, 1);
+      },
+      createElement: tag => {
+        const el = makeElement(tag, doc);
+        el.setAttribute ||= (k, v) => { el[k] = v; };
+        el.removeAttribute ||= k => { delete el[k]; };
+        el.hasAttribute ||= k => k in el;
+        el.closest = sel => {
+          let cur = el;
+          while (cur) {
+            if (sel === 'tr' && cur.tagName === 'TR') return cur;
+            if (sel.includes('td.cross-date-cell') && cur.tagName === 'TD' && cur.classList?.contains?.('cross-date-cell')) return cur;
+            if (sel.includes('td.excel-cell') && cur.tagName === 'TD' && cur.classList?.contains?.('excel-cell')) return cur;
+            if (sel.includes('.excel-cell') && cur.classList?.contains?.('excel-cell')) return cur;
+            if (sel.includes('#forcedCorrectionModal') && cur === fcModal) return cur;
+            if (sel.includes('.modal-overlay') && [promptModal, notFoundModal, fcModal].includes(cur)) return cur;
+            if (sel.split(',').some(part => part.trim().toUpperCase() === cur.tagName)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        };
+        return el;
+      },
+      createDocumentFragment: () => makeElement('fragment', doc),
+    };
+    doc.body = makeElement('body', doc);
+
+    const context = vm.createContext({
+      console,
+      Date,
+      Event: class { constructor(type, opts = {}) { Object.assign(this, { type }, opts); } },
+      KeyboardEvent: class { constructor(type, opts = {}) { Object.assign(this, { type }, opts); } },
+      window: {
+        innerWidth: 1200,
+        innerHeight: 800,
+        addEventListener() {},
+        getComputedStyle: () => ({ display: 'none', paddingLeft: '0', paddingRight: '0', textAlign: 'left', font: '14px sans-serif', fontSize: '14px' }),
+        getSelection: () => ({ removeAllRanges() {} }),
+      },
+      document: doc,
+      navigator: { platform: 'Win32', userAgent: 'Windows NT 10.0' },
+      localStorage: { getItem: () => null, setItem() {} },
+      setTimeout: fn => { timers.push(fn); return timers.length; },
+      clearTimeout() {},
+    });
+    vm.runInContext(`${source}\nglobalThis.PTApp = PTApp;`, context);
+    const app = Object.create(context.PTApp.prototype);
+
+    const appShell = makeElement('div', doc);
+    appShell.inert = true;
+    const workspaceSection = makeElement('div', doc);
+    workspaceSection.inert = true;
+    const sheet = makeElement('div', doc);
+    sheet.isConnected = true;
+    const tbody = makeElement('tbody', doc);
+    tbody.isConnected = true;
+    const origAppendChild = tbody.appendChild.bind(tbody);
+    tbody.appendChild = child => {
+      if (child?.tagName === 'FRAGMENT') {
+        for (const row of [...child.children]) origAppendChild(row);
+        return child;
+      }
+      return origAppendChild(child);
+    };
+    Object.defineProperty(tbody, 'innerHTML', {
+      set(v) { if (v === '') tbody.children.length = 0; },
+      get() { return ''; },
+    });
+    sheet.appendChild(tbody);
+
+    tbody.querySelector = sel => {
+      const m = sel.match(/\[data-row="(\d+)"\]\[data-col="(\w+)"\](?:\s+input)?/);
+      if (m) {
+        for (const tr of tbody.children) {
+          for (const td of tr.children) {
+            if (String(td.dataset?.row) === m[1] && td.dataset?.col === m[2]) {
+              if (sel.endsWith('input')) return td.children.find(c => c.tagName === 'INPUT') || null;
+              return td;
+            }
+          }
+        }
+      }
+      const trMatch = sel.match(/tr\[data-row-idx="(\d+)"\]/);
+      if (trMatch) return tbody.children.find(tr => String(tr.dataset?.rowIdx) === trMatch[1]) || null;
+      return null;
+    };
+    tbody.querySelectorAll = sel => {
+      if (sel.includes('.excel-row')) return [...tbody.children];
+      return [];
+    };
+
+    const promptModal = makeElement('div', doc);
+    promptModal.id = 'searchPromptModal';
+    promptModal.isConnected = true;
+    promptModal.style.display = 'none';
+    const promptCard = makeElement('div', doc);
+    const promptHeader = makeElement('div', doc);
+    let releasedPointerId = null;
+    promptHeader.setPointerCapture = () => {};
+    promptHeader.releasePointerCapture = id => { releasedPointerId = id; };
+    promptHeader.closest = () => null;
+    promptCard.querySelector = sel => sel === '.modal-header' ? promptHeader : null;
+    promptCard.getBoundingClientRect = () => ({ left: 300, top: 200, width: 250, height: 110 });
+    promptModal.querySelector = sel => sel === '.search-prompt-card' ? promptCard : null;
+
+    const promptInput = makeElement('input', doc);
+    promptInput.isConnected = true;
+    const includeCheckbox = makeElement('input', doc);
+    const btnSubmit = makeElement('button', doc);
+    const btnClosePrompt = makeElement('button', doc);
+    promptModal.contains = el => [promptModal, promptCard, promptHeader, promptInput, includeCheckbox, btnSubmit, btnClosePrompt].includes(el);
+
+    const notFoundModal = makeElement('div', doc);
+    notFoundModal.id = 'searchNotFoundModal';
+    notFoundModal.isConnected = true;
+    notFoundModal.style.display = 'none';
+    const btnCloseNotFound = makeElement('button', doc);
+    btnCloseNotFound.isConnected = true;
+    notFoundModal.contains = el => [notFoundModal, btnCloseNotFound].includes(el);
+
+    const fcModal = makeElement('div', doc);
+    fcModal.id = 'forcedCorrectionModal';
+    fcModal.style.display = 'none';
+    const fcInput = makeElement('input', doc);
+    fcInput.closest = sel => sel.includes('#forcedCorrectionModal') ? fcModal : null;
+
+    const rows = [
+      { no: '1', gender: 'M', chartNo: '101', name: '김환자', part: '허리', prescription: '기본', extra: '', writer: 'A', memo: '', specialNote: '' },
+      { no: '2', gender: '', chartNo: '', name: '', part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '' },
+    ];
+
+    let deferredPullCount = 0;
+    Object.assign(app, {
+      currentDate: '2026-12-17',
+      dataStore: { '2026-12-17': rows },
+      pendingSyncDates: new Set(),
+      activeCell: { rowIdx: 0, colKey: 'no' },
+      selectedRowIdx: 0,
+      selectedColKey: 'no',
+      elSheetContainer: sheet,
+      elTableBody: tbody,
+      elFormulaInput: makeElement('input', doc),
+      elSearchInput: makeElement('input', doc),
+      elBtnClearSearch: makeElement('button', doc),
+      elCellAddress: { textContent: '' },
+      elSelectedCellCoords: { textContent: '' },
+      elSearchPromptModal: promptModal,
+      elSearchPromptInput: promptInput,
+      elBtnSearchPromptSubmit: btnSubmit,
+      elBtnCloseSearchPrompt: btnClosePrompt,
+      elSearchNotFoundModal: notFoundModal,
+      elBtnCloseSearchNotFound: btnCloseNotFound,
+      elSummaryPeriodTabs: [],
+      getCurrentRows: () => rows,
+      getNewPatientRowFlags: rs => rs.map(() => false),
+      usesNativeCellInput: () => true,
+      getCellInputLanguage: () => 'kor',
+      initMemoInput() {},
+      hideContextMenu() {},
+      restoreCurrentTableHeader() {},
+      updateHistoryDestinationHighlight() {},
+      ensureCurrentCellVisible() {},
+      updateFontColorIndicator() {},
+      updateBackgroundColorIndicator() {},
+      updateTextHighlightIndicator() {},
+      updateUnderlineIndicator() {},
+      updateAlignmentIndicator() {},
+      getFormattingStatus: () => ({ value: '14', label: '14' }),
+      loadSearchHistory: async () => false,
+      pullFromCloud: async () => { deferredPullCount++; },
+      saveDataStore() {},
+      debounceSaveDataStore() {},
+      applyCellFormatting() {},
+      renderColoredText(el, r, k) {
+        for (const c of [...el.children]) {
+          if (c.tagName !== 'INPUT' && !c.classList?.contains?.('cell-fill-handle')) {
+            el.children.splice(el.children.indexOf(c), 1);
+          }
+        }
+        el.textContent = r[k] || '';
+      },
+      refreshNewPatientRows() {},
+      syncMainColumnWidths() {},
+      initSummaryToggle() {},
+      initToolbarActionsToggle() {},
+      initCellWindowFocus() {},
+      initHighlightBrush() {},
+      renderQuickChips() {},
+      persistDevicePanelCookie() {},
+      getSearchPeriod: () => '6months',
+    });
+    for (const prop of ['elDateLabel', 'elDatePicker', 'elBtnPrevDay', 'elBtnNextDay', 'elBtnGoToday', 'elBtnPreview', 'elBtnClosePreview', 'elBtnPrintConfirm', 'elBtnExportCsv', 'elBtnCloseBackup', 'elBtnDownloadBackup', 'elFileRestore', 'elBtnClearAllData']) {
+      app[prop] = makeElement('button', doc);
+    }
+    const origGetById = doc.getElementById;
+    doc.getElementById = id => origGetById(id) || makeElement('button', doc);
+
+    app.bindEvents();
+    app.renderTable();
+
+    const getCell = (r, col) => {
+      const cell = tbody.querySelector(`[data-row="${r}"][data-col="${col}"]`);
+      cell.isConnected = true;
+      for (const ch of cell.children) ch.isConnected = true;
+      cell.querySelector = sel => {
+        if (sel.includes('input')) {
+          const inp = cell.children.find(c => c.tagName === 'INPUT' && (!sel.includes(':not([data-committed="true"])') || c.dataset?.committed !== 'true'));
+          if (inp) inp.isConnected = true;
+          return inp || null;
+        }
+        if (sel.includes('.gender-dropdown-btn')) return cell.children.find(c => c.classList?.contains?.('gender-dropdown-btn')) || null;
+        return null;
+      };
+      cell.querySelectorAll = sel => {
+        if (sel.includes('input[data-committed="true"]')) {
+          return cell.children.filter(c => c.tagName === 'INPUT' && c.dataset?.committed === 'true');
+        }
+        return [];
+      };
+      cell.closest = s => s === 'tr' ? tbody.children[r] : (s.includes('.excel-cell') ? cell : null);
+      return cell;
+    };
+
+    const fireDoc = (type, event) => {
+      for (const l of [...docListeners]) {
+        if (l.type === type && l.cap) l.fn(event);
+      }
+      for (const l of [...docListeners]) {
+        if (l.type === type && !l.cap) l.fn(event);
+      }
+    };
+
+    // 1. Clicking directly on a cell while transparent #searchPromptModal is open closes the modal AND selects/focuses that clicked cell immediately
+    const noCell0 = getCell(0, 'no');
+    const partCell1 = getCell(1, 'part');
+    app.selectCell(0, 'no', noCell0, false);
+    app.openSearchPromptModal(0, '');
+    assert.equal(promptModal.style.display, 'flex');
+
+    // Start dragging header then close via transparent backdrop click over partCell1 -> releases pointer capture, clears inert, selects partCell1
+    promptHeader.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 7, clientX: 320, clientY: 210, target: promptHeader, preventDefault() {} });
+    app.cloudPullDeferred = true;
+    app.guardNextCellInput = true;
+    hitTarget = partCell1;
+    let backdropDefaultPrevented = false;
+    const downOnBackdrop = {
+      type: 'mousedown',
+      button: 0,
+      clientX: 450,
+      clientY: 360,
+      target: promptModal,
+      preventDefault() { backdropDefaultPrevented = true; },
+    };
+    fireDoc('mousedown', downOnBackdrop);
+    promptModal.dispatchEvent(downOnBackdrop);
+    assert.equal(backdropDefaultPrevented, true, 'backdrop mousedown over a cell prevents default blur so cell input retains focus');
+    assert.equal(promptModal.style.display, 'none', 'transparent search prompt closes immediately when clicking a cell');
+    assert.equal(releasedPointerId, 7, 'closing search prompt releases active header pointer capture');
+    assert.equal(appShell.inert, false);
+    assert.equal(workspaceSection.inert, false);
+    assert.deepEqual({ ...app.activeCell }, { rowIdx: 1, colKey: 'part' }, 'clicked cell under transparent backdrop becomes activeCell immediately');
+    const partInput1 = getCell(1, 'part').querySelector('input');
+    assert.ok(partInput1, 'clicked cell has a ready input editor');
+    assert.equal(doc.activeElement, partInput1, 'clicked cell editor owns focus immediately for typing');
+    assert.equal(partInput1.dataset.navigationInputGuard, undefined, 'mousedown clears stale guardNextCellInput so first character is never swallowed');
+
+    // 2. Active mouse press (mousedown -> mouseup) marks isCellInteractionActive() true so deferred cloud pull cannot wipe tbody mid-click
+    const memoCell0 = getCell(0, 'memo');
+    fireDoc('mousedown', { type: 'mousedown', button: 0, target: memoCell0, preventDefault() {} });
+    memoCell0.dispatchEvent({ type: 'mousedown', button: 0, target: memoCell0, preventDefault() {} });
+    assert.equal(app.isSelectingRange, true);
+    assert.equal(app.isCellInteractionActive(), true, 'mid-click range selection defers background table rebuilds');
+    fireDoc('mouseup', { type: 'mouseup', button: 0, target: memoCell0 });
+    memoCell0.dispatchEvent({ type: 'click', button: 0, target: memoCell0 });
+    assert.equal(app.isSelectingRange, false);
+    assert.deepEqual({ ...app.activeCell }, { rowIdx: 0, colKey: 'memo' });
+
+    // 3. Closing #searchNotFoundModal activates unarmed editor on next empty name cell; clicking that cell keeps editor live & visible (never turns it into invisible .is-armed zombie)
+    app.showSearchNotFoundModal('일치하는 환자 내역이 없습니다.', { query: '없는이름', targetRowIdx: 0 });
+    assert.equal(notFoundModal.style.display, 'flex');
+    getCell(1, 'name');
+    app.closeSearchNotFoundModal();
+    assert.equal(notFoundModal.style.display, 'none');
+    assert.equal(app.isSearchDialogOpen(), false);
+    const nameCell1 = getCell(1, 'name');
+    const liveNameEditor = nameCell1.querySelector('input');
+    assert.ok(liveNameEditor);
+    assert.equal(liveNameEditor.classList.contains('is-armed'), false, 'closeSearchNotFoundModal activates live unarmed name editor');
+    assert.equal(doc.activeElement, liveNameEditor);
+
+    // Clicking padding of nameCell1 while liveNameEditor is focused must NOT slap .is-armed onto liveNameEditor!
+    nameCell1.dispatchEvent({ type: 'mousedown', button: 0, target: nameCell1, preventDefault() {} });
+    fireDoc('mouseup', { type: 'mouseup', button: 0, target: nameCell1 });
+    nameCell1.dispatchEvent({ type: 'click', button: 0, target: nameCell1 });
+    assert.equal(liveNameEditor.classList.contains('is-armed'), false, 'clicking cell with focused live editor must never hide it as .is-armed');
+    assert.equal(doc.activeElement, liveNameEditor);
+
+    // 4. Stale unfocused unarmed editor inside a cell (or hidden #forcedCorrectionModal element) never blocks clicking that cell to select & edit it
+    liveNameEditor.value = '새환자';
+    doc.activeElement = fcInput; // hidden #forcedCorrectionModal input erroneously holding activeElement
+    app.activeCell = { rowIdx: 0, colKey: 'no' }; // activeCell desynchronized from nameCell1
+    nameCell1.dispatchEvent({ type: 'mousedown', button: 0, target: liveNameEditor, preventDefault() {} });
+    fireDoc('mouseup', { type: 'mouseup', button: 0, target: nameCell1 });
+    nameCell1.dispatchEvent({ type: 'click', button: 0, target: liveNameEditor });
+    assert.equal(rows[1].name, '새환자', 'stale unfocused editor commits its text cleanly before re-arming');
+    assert.deepEqual({ ...app.activeCell }, { rowIdx: 1, colKey: 'name' }, 'clicking unfocused unarmed input still selects its cell');
+    const freshArmedEditor = nameCell1.querySelector('input');
+    assert.ok(freshArmedEditor && freshArmedEditor !== liveNameEditor, 'fresh armed editor replaces committed stale editor');
+    assert.equal(doc.activeElement, freshArmedEditor, 'hidden forcedCorrectionModal never blocks focusing clicked cell editor');
+    while (timers.length) timers.shift()();
+    assert.ok(deferredPullCount >= 1, 'deferred cloud pull flushes safely after search dialog closes');
+  } finally {
+    Date.now = origDateNow;
+  }
+});
+
+
 
 
 

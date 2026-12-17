@@ -51,6 +51,7 @@ class PTTableView {
         // 드래그로 범위 선택 시작
         this._rowDragAnchor = rowIdx;
         this._isRowDragging = true;
+        this._sheetPointerDownAt = Date.now();
         this.elSheetContainer.focus({ preventScroll: true });
       });
       thNum.addEventListener("mouseenter", (e) => {
@@ -118,6 +119,7 @@ class PTTableView {
           if (e.button !== 0) return; // Only Left Click
           if (!this._recordsRestorePending) {
             this.directHistorySearchKeyHeld = false;
+            this.directHistorySearchKeyHeldUntil = 0;
             this.historyApplyBlockedKey = null;
             this.guardNextCellInput = false;
             this.presetLeftKeyHeld = false;
@@ -133,11 +135,20 @@ class PTTableView {
           }
           if (e.target.closest(".cell-fill-handle") || e.target.closest(".gender-dropdown-btn")) return;
           if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.toggleCellSelection(rowIdx, colIdx); return; }
-          // If already editing inside input, don't interrupt text cursor
-          if (e.target.tagName === "INPUT" && !e.target.classList?.contains?.("is-armed") && e.target.dataset?.committed !== "true") return;
+          // If already editing inside this cell's focused input, don't interrupt text cursor
+          const isFocusedOwnEditor = typeof document !== "undefined" &&
+            document.activeElement === e.target &&
+            this.activeCell?.rowIdx === rowIdx &&
+            this.activeCell?.colKey === key &&
+            !this.crossDateSelection &&
+            !this.selectedRowRange &&
+            !this.selectedColumnRange;
+          if (e.target.tagName === "INPUT" && !e.target.classList?.contains?.("is-armed") &&
+              e.target.dataset?.committed !== "true" && isFocusedOwnEditor) return;
           e.preventDefault();
 
           this.isSelectingRange = true;
+          this._sheetPointerDownAt = Date.now();
           if (e.shiftKey && this.activeCell) {
             this.extendCellSelection(rowIdx, colIdx);
             this.elSheetContainer.classList.add("is-selecting");
@@ -163,13 +174,29 @@ class PTTableView {
 
         // Cell Click handler (Clean cell selection)
         td.addEventListener("click", (e) => {
+          this.isSelectingRange = false;
+          this._sheetPointerDownAt = 0;
+          this.elSheetContainer?.classList?.remove?.("is-selecting");
           if (e.ctrlKey || e.metaKey) return;
+          const clickedInput = e.target.closest("input");
+          const isFocusedOwnInput = Boolean(
+            clickedInput &&
+            typeof document !== "undefined" &&
+            document.activeElement === clickedInput &&
+            this.activeCell?.rowIdx === rowIdx &&
+            this.activeCell?.colKey === key &&
+            !this.crossDateSelection &&
+            !this.selectedRowRange &&
+            !this.selectedColumnRange
+          );
           if (e.target.closest("textarea") ||
-              (e.target.closest("input") && !e.target.classList?.contains?.("is-armed") && e.target.dataset?.committed !== "true")) return;
+              (clickedInput && !clickedInput.classList?.contains?.("is-armed") &&
+               clickedInput.dataset?.committed !== "true" && isFocusedOwnInput)) return;
           if (e.shiftKey && this.activeCell) return;
           if (this.selectedRange && (this.selectedRange.minRow !== this.selectedRange.maxRow || this.selectedRange.minCol !== this.selectedRange.maxCol)) return;
           if (e.target.closest(".cell-fill-handle") || e.target.closest(".gender-dropdown-btn")) return;
           this.directHistorySearchKeyHeld = false;
+          this.directHistorySearchKeyHeldUntil = 0;
           this.historyApplyBlockedKey = null;
           this.guardNextCellInput = false;
           this.presetLeftKeyHeld = false;

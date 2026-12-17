@@ -654,14 +654,34 @@ class PTHistoryTable {
         }
 
         td.addEventListener("mousedown", (e) => {
-          if (e.button !== 0 || e.target.closest?.("input, .cell-fill-handle")) return;
+          const clickedHistoryInput = e.target.closest?.("input");
+          const isFocusedOwnHistoryInput = Boolean(
+            clickedHistoryInput &&
+            !clickedHistoryInput.classList?.contains?.("is-armed") &&
+            clickedHistoryInput.dataset?.committed !== "true" &&
+            typeof document !== "undefined" &&
+            document.activeElement === clickedHistoryInput &&
+            this.crossDateSelection?.endRow === idx &&
+            this.crossDateSelection?.endCol === colIdx &&
+            !this.isCrossDateRowSelected
+          );
+          if (e.button !== 0 || e.target.closest?.(".cell-fill-handle") || isFocusedOwnHistoryInput) return;
           e.preventDefault();
+          this.directHistorySearchKeyHeld = false;
+          this.directHistorySearchKeyHeldUntil = 0;
+          this.historyApplyBlockedKey = null;
+          this.guardNextCellInput = false;
+          this.presetLeftKeyHeld = false;
+          this.leftEditHandoffUntil = 0;
+          this.clearEditorNavigationHandoff?.();
+          this.clipboardArrowModifierHandoff = false;
           this.isCrossDateRowSelected = false;
           this.elTableBody.querySelectorAll(".cross-date-num").forEach(th => th.classList.remove("selected", "header-active"));
           this.elTableBody.querySelectorAll(".cross-date-row").forEach(r => r.classList.remove("cross-date-row-selected"));
           if (e.ctrlKey || e.metaKey) { this.toggleCellSelection(idx, colIdx, "history"); return; }
           this.selectCrossDateCell(idx, colIdx, e.shiftKey);
           this.isSelectingCrossDate = true;
+          this._sheetPointerDownAt = Date.now();
         });
         td.addEventListener("mouseenter", (e) => {
           if (this.isSelectingCrossDate && e.buttons === 1) {

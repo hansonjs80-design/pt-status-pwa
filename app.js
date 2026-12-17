@@ -342,7 +342,12 @@ class PTApp {
   }
 
   isCellInteractionActive() {
-    return Boolean(this.genderPickerState) || this.isEditingCell() || this.isSearchDialogOpen();
+    const pointerSelecting = Boolean(
+      (this.isSelectingRange || this.isSelectingCrossDate || this.isSelectingRows || this._isRowDragging || this.fillDrag) &&
+      this._sheetPointerDownAt &&
+      Date.now() - this._sheetPointerDownAt < 1500
+    );
+    return pointerSelecting || Boolean(this.genderPickerState) || this.isEditingCell() || this.isSearchDialogOpen();
   }
 
   isEditingCell() {
