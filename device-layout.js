@@ -269,17 +269,51 @@ class PTDeviceLayout {
     } catch (_) {}
   }
 
+  // Only a real quota failure is a storage-space problem. Transient aborts while the
+  // page is backgrounded/closing are retried silently by deviceSettingsStore.
+  isDeviceStorageQuotaError(error) {
+    const name = String(error?.name || "");
+    return name === "QuotaExceededError" || name === "NS_ERROR_DOM_QUOTA_REACHED" || error?.code === 22 ||
+      /quota/i.test(String(error?.message || ""));
+  }
+
+  reportDeviceSettingWriteFailure(label, key, error) {
+    if (this._deviceSettingWriteKeys) delete this._deviceSettingWriteKeys[key];
+    if (this.isDeviceStorageQuotaError(error)) {
+      console.error(`Failed to persist ${key}:`, error);
+      this.showSaveIndicator?.(`${label} 저장 실패 · 기기 저장 공간을 확인해 주세요`, true);
+      return;
+    }
+    const transient = ["AbortError", "InvalidStateError", "TransactionInactiveError"].includes(String(error?.name || "")) ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden");
+    if (transient) {
+      // Browser suspended/closed the transaction while backgrounding; retried silently.
+      console.warn(`Device setting write for ${key} will be retried:`, error);
+      return;
+    }
+    console.error(`Failed to persist ${key}:`, error);
+    this.showSaveIndicator?.(`${label} 저장 실패 · 자동으로 다시 시도합니다`, true);
+  }
+
+  // Skip IndexedDB writes when the identical snapshot was already queued/saved.
+  shouldQueueDeviceSettingWrite(key, snapshot) {
+    let json;
+    try { json = JSON.stringify(snapshot); } catch (_) { return true; }
+    this._deviceSettingWriteKeys ||= {};
+    if (this._deviceSettingWriteKeys[key] === json) return false;
+    this._deviceSettingWriteKeys[key] = json;
+    return true;
+  }
+
   queueDeviceSummaryState(snapshot) {
     if (!this.summaryStateStore) return;
+    if (!this.shouldQueueDeviceSettingWrite("device-summary-state-v1", snapshot)) return;
     const previous = this.summaryStateWrite || Promise.resolve();
     this.summaryStateWrite = previous.then(async () => {
       await this.summaryStateStore("device-summary-state-v1", snapshot);
       const saved = await this.summaryStateStore("device-summary-state-v1");
       if (!PTDeviceSettings.containsStored("device-summary-state-v1",saved,snapshot)) throw new Error("현황창 설정 저장 검증 실패");
-    }).catch(error => {
-      console.error("Failed to persist device summary state:", error);
-      this.showSaveIndicator?.("현황창 설정 저장 실패 · 기기 저장 공간을 확인해 주세요", true);
-    });
+    }).catch(error => this.reportDeviceSettingWriteFailure("현황창 설정", "device-summary-state-v1", error));
   }
 
   async restoreDeviceSummaryState(store) {
@@ -410,15 +444,13 @@ class PTDeviceLayout {
 
   queueDeviceToolbarState(snapshot) {
     if (!this.toolbarStateStore) return;
+    if (!this.shouldQueueDeviceSettingWrite("device-toolbar-state-v1", snapshot)) return;
     const previous = this.toolbarStateWrite || Promise.resolve();
     this.toolbarStateWrite = previous.then(async () => {
       await this.toolbarStateStore("device-toolbar-state-v1", snapshot);
       const saved = await this.toolbarStateStore("device-toolbar-state-v1");
       if (!PTDeviceSettings.containsStored("device-toolbar-state-v1",saved,snapshot)) throw new Error("도구 설정 저장 검증 실패");
-    }).catch(error => {
-      console.error("Failed to persist device toolbar state:", error);
-      this.showSaveIndicator?.("도구 설정 저장 실패 · 기기 저장 공간을 확인해 주세요", true);
-    });
+    }).catch(error => this.reportDeviceSettingWriteFailure("도구 설정", "device-toolbar-state-v1", error));
   }
 
   async restoreDeviceToolbarState(store) {
@@ -775,6 +807,7 @@ class PTDeviceLayout {
 
   queueDeviceColumnWidths(snapshot) {
     if (!this.columnWidthsStore) return;
+    if (!this.shouldQueueDeviceSettingWrite("device-column-widths-v1", snapshot)) return;
     const previous = this.columnWidthsWrite || Promise.resolve();
     // Start each write now instead of leaving the final drag position behind a
     // long promise queue when the user closes the app. IndexedDB orders writes.
@@ -789,10 +822,7 @@ class PTDeviceLayout {
       ]);
     })();
     this.columnWidthsWrite = Promise.all([previous.catch(() => {}), write]);
-    this.columnWidthsWrite.catch(error => {
-      console.error("Failed to persist device column widths:", error);
-      this.showSaveIndicator?.("열 너비 저장 실패 · 기기 저장 공간을 확인해 주세요", true);
-    });
+    this.columnWidthsWrite.catch(error => this.reportDeviceSettingWriteFailure("열 너비", "device-column-widths-v1", error));
   }
 
   async restoreDeviceColumnWidths(store) {

@@ -32,6 +32,11 @@ class PTLocalRecordStore {
     }
   }
 
+  isTransactionScopedStorageError(error) {
+    return ['AbortError', 'QuotaExceededError', 'ConstraintError', 'DataError', 'DataCloneError']
+      .includes(error?.name);
+  }
+
   notifyDeviceStorageState() {
     if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
       window.dispatchEvent(new CustomEvent('pt-device-storage-state'));
@@ -122,9 +127,13 @@ class PTLocalRecordStore {
         settled = true;
         clearTimeout(timer);
         if (error) {
-          if (this._localDatabases.get(name) === ready) this._localDatabases.delete(name);
           try { tx?.abort(); } catch (_) {}
-          db.close();
+          // A single aborted/quota-limited transaction must not close the shared
+          // connection under other in-flight device writes (cascade failures).
+          if (!this.isTransactionScopedStorageError(error)) {
+            if (this._localDatabases.get(name) === ready) this._localDatabases.delete(name);
+            db.close();
+          }
           reject(error);
         } else resolve(request.result);
       };
@@ -149,7 +158,12 @@ class PTLocalRecordStore {
         } else request = writing ? objectStore.put(value,key) : objectStore.get(key);
         tx.oncomplete = () => finish();
         tx.onerror = () => finish(tx.error || request.error || new Error('기기 저장소 처리 실패'));
-        tx.onabort = () => finish(tx.error || new Error('기기 저장소 처리가 중단되었습니다.'));
+        tx.onabort = () => {
+          if (tx.error) { finish(tx.error); return; }
+          const aborted = new Error('기기 저장소 처리가 중단되었습니다.');
+          aborted.name = 'AbortError';
+          finish(aborted);
+        };
       } catch (error) { finish(error); }
     });
   }

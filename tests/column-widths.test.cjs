@@ -599,3 +599,22 @@ test('restoring a width deletion resets the already open table to its original w
   assert.equal(f.headers[2].style.maxWidth,'130px');
   assert.equal(f.table.group.children[2].style.width,'130px');
 });
+
+test('backgrounding does not rewrite unchanged toolbar state and transient aborts do not blame storage space', async () => {
+  const first=device(),messages=[],writes=[];
+  first.context.console={error(){},warn(){}};first.app.showSaveIndicator=text=>messages.push(text);
+  const disk=new Map();
+  first.app.toolbarStateStore=async(key,value)=>{if(value!==undefined){writes.push(key);disk.set(key,value);}return disk.get(key);};
+  first.app.deviceToolbarState={closed:true,updatedAt:50};
+  first.app.flushDevicePanelStates();await first.app.toolbarStateWrite;
+  first.app.flushDevicePanelStates();await first.app.toolbarStateWrite;
+  first.app.flushDevicePanelStates();await first.app.toolbarStateWrite;
+  assert.equal(writes.filter(key=>key==='device-toolbar-state-v1').length,1);
+  first.app.toolbarStateStore=async()=>{const e=Error('aborted');e.name='AbortError';throw e;};
+  first.app.deviceToolbarState={closed:false,updatedAt:60};
+  first.app.flushDevicePanelStates();await first.app.toolbarStateWrite;
+  assert.ok(!messages.some(text=>text.includes('저장 공간')));
+  first.app.toolbarStateStore=async()=>{const e=Error('quota');e.name='QuotaExceededError';throw e;};
+  first.app.flushDevicePanelStates();await first.app.toolbarStateWrite;
+  assert.ok(messages.some(text=>text.includes('도구 설정 저장 실패 · 기기 저장 공간')));
+});

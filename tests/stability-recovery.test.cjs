@@ -454,3 +454,13 @@ test('persistent device storage is requested once and unsupported or denied stor
   assert.equal(requests,1);
   const unsupported=harness().app;assert.equal(await unsupported.requestDeviceStoragePersistence(),false);
 });
+
+test('an aborted device transaction keeps the shared connection open for other writes', async () => {
+  const { app, opens } = harness();
+  const pending = app.localDatabaseStore('PT_DEVICE_BACKUPS','files','device-toolbar-state-v1',{closed:true,updatedAt:1});
+  const db = database(); opens[0].result = db; opens[0].onsuccess(); await drain();
+  const failure = assert.rejects(pending, /중단/);
+  db.transactions[0].onabort(); await failure;
+  assert.equal(db.closed, 0);
+  assert.equal(app._localDatabases.size, 1);
+});

@@ -20,7 +20,10 @@ class PTHistorySearch {
       await this.currentDateSearchPreferenceStore('device-current-date-search-v1', snapshot);
       const saved = await this.currentDateSearchPreferenceStore('device-current-date-search-v1');
       if (saved?.enabled !== snapshot.enabled || saved.updatedAt !== snapshot.updatedAt) throw new Error('검색 설정 저장 검증 실패');
-    }).catch(() => this.showSaveIndicator?.('검색 설정 저장 실패 · 기기 저장 공간을 확인해 주세요', true));
+    }).catch(error => {
+      if (this.reportDeviceSettingWriteFailure) this.reportDeviceSettingWriteFailure('검색 설정', 'device-current-date-search-v1', error);
+      else this.showSaveIndicator?.('검색 설정 저장 실패 · 기기 저장 공간을 확인해 주세요', true);
+    });
   }
 
   async restoreCurrentDateSearchPreference(store) {
