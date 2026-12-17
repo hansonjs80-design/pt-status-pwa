@@ -1204,7 +1204,8 @@ class PTCellEditor {
         !e.ctrlKey && !e.metaKey && !e.altKey &&
         ["Enter", "NumpadEnter", "Tab", "ArrowUp", "ArrowDown"].includes(e.code || e.key);
       const isArmedNavigationKey = input.classList.contains("is-armed") && !e.altKey &&
-        (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.key) ||
+        ((e.ctrlKey || e.metaKey) ||
+         ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.key) ||
          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.code));
       const nonComposingPhysicalKey = e.isComposing === false && e.keyCode !== 229 && e.which !== 229 &&
         !["Process", "Unidentified", "Shift", "Control", "Alt", "Meta"].includes(e.key) &&
@@ -1239,7 +1240,11 @@ class PTCellEditor {
       if (historyEdit && e.key === "F2") { e.stopPropagation(); return; }
       if (this.handleHistoryShortcut(e)) return;
       if (this.handleRowDeleteShortcut(e)) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey &&
+          (e.key.toLowerCase() === "v" || e.code === "KeyV" || e.key === "ㅍ")) {
+        if (input.classList.contains("is-armed")) this.schedulePasteFallback?.();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === "ArrowDown" || e.code === "ArrowDown")) {
         e.preventDefault(); e.stopPropagation(); input.blur(); this.jumpToLastRecord(); return;
       }

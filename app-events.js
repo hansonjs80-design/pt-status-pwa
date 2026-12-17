@@ -564,8 +564,15 @@ class PTAppEvents {
 
     document.addEventListener("paste", event => {
       if (this._recordsRestorePending || document.documentElement?.classList?.contains?.("clinic-locked")) return;
+      this._lastNativePasteAt = Date.now();
+      if (this._pasteFallbackTimer) {
+        clearTimeout(this._pasteFallbackTimer);
+        this._pasteFallbackTimer = null;
+      }
       const target = event.target;
-      if (target?.matches?.("input, textarea, [contenteditable='true']") && !target.matches(".cell-input-element")) return;
+      if (target?.matches?.("input, textarea, [contenteditable='true']") &&
+          !target.matches(".cell-input-element") &&
+          !this.isInactiveTextControl?.(target)) return;
       if (this.isBlockingModalOpen?.()) {
         if (this.elSearchPromptModal?.style?.display === "flex" && this.elSearchPromptInput) {
           const text = event.clipboardData?.getData("text/plain");
@@ -595,7 +602,8 @@ class PTAppEvents {
       const text = event.clipboardData?.getData("text/plain");
       const html = event.clipboardData?.getData("text/html") || "";
       if (text == null) return;
-      if (target.matches?.(".cell-input-element:not(.is-armed)") && !/[\t\r\n]/.test(text) && !/<table\b/i.test(html)) {
+      if (target.matches?.(".cell-input-element:not(.is-armed)") && !this.isInactiveTextControl?.(target) &&
+          !/[\t\r\n]/.test(text) && !/<table\b/i.test(html)) {
         const cell = target.closest(".excel-cell");
         const colKey = cell?.dataset.col;
         if (["name", "chartNo"].includes(colKey)) {
@@ -624,9 +632,10 @@ class PTAppEvents {
 
     // PWA에서 Cmd+C/X 시 keydown이 처리 못하는 경우 copy/cut 이벤트로 fallback
     document.addEventListener("copy", (e) => {
-      // input/textarea 내부에서의 복사는 무시 (텍스트 편집 중)
+      // input/textarea 내부에서의 복사는 무시 (텍스트 편집 중). 단, 선택 대기(.is-armed) 입력은 셀 복사로 처리한다.
       const active = document.activeElement;
-      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA") &&
+          !active.classList?.contains?.("is-armed") && !this.isInactiveTextControl?.(active)) return;
       if (this.isBlockingModalOpen?.()) return;
       if (this.crossDateSelection || this.activeCell || this.selectedRange || this.selectedColKey !== null || this.selectedRowIdx !== null) {
         e.preventDefault();
@@ -636,7 +645,8 @@ class PTAppEvents {
 
     document.addEventListener("cut", (e) => {
       const active = document.activeElement;
-      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA") &&
+          !active.classList?.contains?.("is-armed") && !this.isInactiveTextControl?.(active)) return;
       if (this.isBlockingModalOpen?.()) return;
       if (this.activeCell || this.selectedRange || this.selectedColKey !== null || this.selectedRowIdx !== null) {
         e.preventDefault();

@@ -3079,6 +3079,341 @@ test('opening and closing search dialog (Escape, close button, transparent backd
   }
 });
 
+test('consecutive copy/paste under Korean IME, dropped native paste, stalled clipboard API, and empty paste never brick the sheet', async () => {
+  const timers = new Map();
+  let nextTimerId = 1;
+  const docListeners = [];
+  let activeEl = null;
+
+  const doc = {
+    body: { tagName: 'BODY', focus() { activeEl = this; }, blur() {} },
+    documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} } },
+    get activeElement() { return activeEl; },
+    set activeElement(v) { activeEl = v; },
+    addEventListener(type, fn, capture) { docListeners.push({ type, fn, capture: Boolean(capture) }); },
+    createElement(tag) {
+      const el = makeElement(tag, doc);
+      el.isConnected = true;
+      el.setAttribute ||= (k, v) => { el[k] = v; };
+      el.removeAttribute ||= k => { delete el[k]; };
+      el.hasAttribute ||= k => k in el;
+      el.blur ||= () => {
+        if (doc.activeElement === el) doc.activeElement = doc.body;
+        el.dispatchEvent({ type: 'blur', target: el });
+      };
+      el.scrollIntoView ||= () => {};
+      return el;
+    },
+    createDocumentFragment() {
+      const f = makeElement('fragment', doc);
+      f.tagName = 'FRAGMENT';
+      return f;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    hasFocus: () => true,
+  };
+  activeEl = doc.body;
+
+  const fireDoc = (type, event) => {
+    for (const l of docListeners.filter(x => x.type === type)) l.fn(event);
+  };
+
+  let now = 10000;
+  const origDateNow = Date.now;
+  Date.now = () => now;
+  try {
+    const context = vm.createContext({
+      console,
+      Date,
+      Math,
+      Number,
+      String,
+      Array,
+      Object,
+      Map,
+      Set,
+      WeakMap,
+      Promise,
+      JSON,
+      RegExp,
+      Error,
+      KeyboardEvent: function KeyboardEvent(type, init = {}) {
+        return {
+          type,
+          key: init.key || '',
+          code: init.code || '',
+          ctrlKey: Boolean(init.ctrlKey),
+          metaKey: Boolean(init.metaKey),
+          shiftKey: Boolean(init.shiftKey),
+          altKey: Boolean(init.altKey),
+          repeat: Boolean(init.repeat),
+          isComposing: Boolean(init.isComposing),
+          keyCode: init.keyCode || 0,
+          defaultPrevented: false,
+          preventDefault() { this.defaultPrevented = true; },
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        };
+      },
+      Event: function Event(type, init = {}) { return { type, bubbles: Boolean(init.bubbles) }; },
+      window: {
+        innerWidth: 1200,
+        innerHeight: 800,
+        addEventListener() {},
+        getComputedStyle: () => ({ display: 'none', paddingLeft: '0', paddingRight: '0', textAlign: 'left', font: '14px sans-serif', fontSize: '14px' }),
+        getSelection: () => ({ removeAllRanges() {} }),
+      },
+      document: doc,
+      navigator: {
+        platform: 'MacIntel',
+        userAgent: 'Mozilla/5.0 (Macintosh)',
+        clipboard: {
+          writeText: async () => {},
+          // Intentionally never resolves to simulate browser permission prompt hang
+          read: () => new Promise(() => {}),
+          readText: () => new Promise(() => {}),
+        },
+      },
+      localStorage: { getItem: () => null, setItem() {} },
+      setTimeout: (fn, ms) => { const id = nextTimerId++; timers.set(id, { fn, ms }); return id; },
+      clearTimeout: id => { timers.delete(id); },
+    });
+    vm.runInContext(`${source}\nglobalThis.PTApp = PTApp;`, context);
+    const app = Object.create(context.PTApp.prototype);
+
+    const sheet = makeElement('div', doc);
+    sheet.id = 'sheetContainer';
+    sheet.isConnected = true;
+    const origSheetDispatch = sheet.dispatchEvent.bind(sheet);
+    sheet.dispatchEvent = ev => {
+      ev.target ||= sheet;
+      origSheetDispatch(ev);
+      if (ev.type === 'keydown' && !ev.defaultPrevented) {
+        app.handleGlobalKeyDown(ev);
+      }
+      return true;
+    };
+
+    const tbody = makeElement('tbody', doc);
+    tbody.isConnected = true;
+    const origAppendChild = tbody.appendChild.bind(tbody);
+    tbody.appendChild = child => {
+      if (child?.tagName === 'FRAGMENT') {
+        for (const row of [...child.children]) origAppendChild(row);
+        return child;
+      }
+      return origAppendChild(child);
+    };
+    Object.defineProperty(tbody, 'innerHTML', {
+      set(v) { if (v === '') tbody.children.length = 0; },
+      get() { return ''; },
+    });
+    sheet.appendChild(tbody);
+
+    tbody.querySelector = sel => {
+      const m = sel.match(/\[data-row="(\d+)"\]\[data-col="(\w+)"\](?:\s+input)?/);
+      if (m) {
+        for (const tr of tbody.children) {
+          for (const td of tr.children) {
+            if (String(td.dataset?.row) === m[1] && td.dataset?.col === m[2]) {
+              if (sel.endsWith('input')) return td.children.find(c => c.tagName === 'INPUT') || null;
+              return td;
+            }
+          }
+        }
+      }
+      return null;
+    };
+    tbody.querySelectorAll = sel => (sel.includes('.excel-row') ? [...tbody.children] : []);
+
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      no: String(i + 1), gender: '', chartNo: '', name: '',
+      part: i === 0 ? '허리' : '', prescription: i === 0 ? '기본' : '',
+      extra: '', writer: '', memo: '', specialNote: '', visitTime: '',
+    }));
+
+    let saveCount = 0;
+    Object.assign(app, {
+      currentDate: '2026-12-17',
+      dataStore: { '2026-12-17': rows },
+      editHistory: new Map(),
+      pendingSyncDates: new Set(),
+      activePushes: new Map(),
+      syncTimers: new Map(),
+      columnFormatting: {},
+      elSheetContainer: sheet,
+      elTableBody: tbody,
+      elFormulaInput: makeElement('input', doc),
+      elCellAddress: makeElement('span', doc),
+      elSelectedCellCoords: makeElement('span', doc),
+      elSearchInput: makeElement('input', doc),
+      getCurrentRows: () => rows,
+      createDefaultEmptyRows: n => Array.from({ length: n }, () => ({ no: '', gender: '', chartNo: '', name: '', part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '', visitTime: '' })),
+      saveDataStore: () => { saveCount++; return Promise.resolve(); },
+      persistDataStore: () => Promise.resolve(),
+      showSaveIndicator() {},
+      updateSidebarStats() {},
+      updateHistoryButtons() {},
+      captureHistory() {},
+      updateFontColorIndicator() {},
+      updateBackgroundColorIndicator() {},
+      updateUnderlineIndicator() {},
+      updateActiveHeaders() {},
+      clearHeaderSelections() {},
+      updateHistoryDestinationHighlight() {},
+      ensureCurrentCellVisible() {},
+      syncMainColumnWidths() {},
+      applyCellFormatting() {},
+      renderColoredText(td, row, key) { td.textContent = row?.[key] || ''; },
+      captureCellFormatting: () => null,
+      getNewPatientRowFlags: list => list.map(() => false),
+      restoreCurrentTableHeader() {},
+      captureSearchPromptFocus: () => null,
+      captureHistorySearchSelection: () => null,
+      restoreSearchPromptFocus() {},
+      clearCrossDateSelection() { this.crossDateSelection = null; },
+      paintCellSet() {},
+      renderClipboardSelection() {},
+      closeAutocompleteMenu() {},
+      closeGenderDropdown() {},
+      hideContextMenu() {},
+      cancelFillDrag() {},
+      getHistoryNoteRange: () => null,
+      isBlockingModalOpen: () => false,
+      isSearchDialogOpen: () => false,
+      usesNativeCellInput: () => true,
+      getCellInputLanguage: () => 'kor',
+      loadSearchHistory: async () => {},
+      syncHistoryRowHeaderPosition() {},
+      initCellWindowFocus() {},
+      initSummaryToggle() {},
+      elBtnPreview: makeElement('button', doc),
+      elBtnClosePreview: makeElement('button', doc),
+      elBtnPrintConfirm: makeElement('button', doc),
+      elBtnExportCsv: makeElement('button', doc),
+      elBtnCloseBackup: makeElement('button', doc),
+      elBtnDownloadBackup: makeElement('button', doc),
+      elFileRestore: makeElement('input', doc),
+      elBtnClearAllData: makeElement('button', doc),
+    });
+
+    // Attach document paste/copy/cut listeners via bindEvents subset
+    doc.addEventListener('paste', event => {
+      if (app._recordsRestorePending) return;
+      app._lastNativePasteAt = Date.now();
+      if (app._pasteFallbackTimer) {
+        clearTimeout(app._pasteFallbackTimer);
+        app._pasteFallbackTimer = null;
+      }
+      const target = event.target;
+      if (target?.matches?.("input, textarea, [contenteditable='true']") &&
+          !target.matches('.cell-input-element') &&
+          !app.isInactiveTextControl?.(target)) return;
+      if (!app.activeCell && !app.selectedRange && app.selectedRowIdx === null) return;
+      const text = event.clipboardData?.getData('text/plain');
+      const html = event.clipboardData?.getData('text/html') || '';
+      if (text == null) return;
+      event.preventDefault();
+      if (target?.matches?.('.cell-input-element')) target.blur();
+      void app.pasteSelection(text, html);
+    });
+
+    app.renderTable();
+    const cell0 = tbody.querySelector('[data-row="0"][data-col="part"]');
+    app.selectCell(0, 'part', cell0, false);
+    const armed0 = cell0.querySelector('input');
+    assert.ok(armed0 && armed0.classList.contains('is-armed'), 'selected cell arms input');
+    assert.equal(doc.activeElement, armed0);
+
+    // 1. Korean IME Ctrl+C (key='ㅊ', code='KeyC', isComposing=true) on armed input copies cleanly!
+    const korCopy = {
+      type: 'keydown', key: 'ㅊ', code: 'KeyC', ctrlKey: true, metaKey: false,
+      altKey: false, shiftKey: false, isComposing: true, keyCode: 229, target: armed0,
+      defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {}, stopImmediatePropagation() {},
+    };
+    armed0.dispatchEvent(korCopy);
+    assert.equal(app.clipboardBuffer, '허리', 'Korean IME Ctrl+C on armed input must copy cell text');
+    assert.equal(doc.activeElement, sheet, 'copySelection focuses sheet container');
+
+    // 2. Move down and press Korean IME Ctrl+V (key='ㅍ', code='KeyV') on armed input:
+    //    must NOT preventDefault (so native paste can fire)!
+    const cell1 = tbody.querySelector('[data-row="1"][data-col="part"]');
+    app.selectCell(1, 'part', cell1, false);
+    const armed1 = cell1.querySelector('input');
+    const korPasteKey = {
+      type: 'keydown', key: 'ㅍ', code: 'KeyV', ctrlKey: true, metaKey: false,
+      altKey: false, shiftKey: false, isComposing: false, keyCode: 86, target: armed1,
+      defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {}, stopImmediatePropagation() {},
+    };
+    armed1.dispatchEvent(korPasteKey);
+    assert.equal(korPasteKey.defaultPrevented, false, 'Korean IME Ctrl+V on armed input must never preventDefault native paste');
+    assert.ok(app._pasteFallbackTimer != null, 'paste fallback timer scheduled in case native paste drops');
+
+    // Native paste arrives immediately -> cancels fallback and pastes synchronously!
+    now += 5;
+    fireDoc('paste', {
+      target: armed1,
+      clipboardData: { getData: t => (t === 'text/plain' ? '허리' : '') },
+      preventDefault() {},
+    });
+    assert.equal(app._pasteFallbackTimer, null, 'native paste cancels fallback timer so no double paste occurs');
+    assert.equal(rows[1].part, '허리', 'paste with suppliedText applies synchronously');
+    assert.equal(app._isPasting, false);
+
+    // 3. Rapid consecutive paste x 6 rows (ArrowDown -> native paste repeatedly) without awaiting!
+    for (let r = 2; r <= 7; r++) {
+      now += 10;
+      const targetCell = tbody.querySelector(`[data-row="${r}"][data-col="part"]`);
+      app.selectCell(r, 'part', targetCell, false);
+      fireDoc('paste', {
+        target: targetCell.querySelector('input'),
+        clipboardData: { getData: t => (t === 'text/plain' ? '허리' : '') },
+        preventDefault() {},
+      });
+      assert.equal(rows[r].part, '허리', `rapid consecutive paste row ${r} applied synchronously`);
+      assert.equal(app._isPasting, false, `row ${r} never leaves _isPasting stuck`);
+      assert.equal(doc.activeElement, sheet, `row ${r} keeps focus on sheet container`);
+    }
+
+    // 4. Dropped native paste on non-editable elSheetContainer + stalled navigator.clipboard API:
+    //    fallback triggers, times out stalled clipboard.read/readText, and pastes clipboardBuffer!
+    const cell8 = tbody.querySelector('[data-row="8"][data-col="part"]');
+    app.selectCell(8, 'part', cell8, false);
+    sheet.focus();
+    now += 10;
+    const droppedPasteKey = {
+      type: 'keydown', key: 'v', code: 'KeyV', ctrlKey: true, metaKey: false,
+      altKey: false, shiftKey: false, target: sheet,
+      defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {}, stopImmediatePropagation() {},
+    };
+    app.handleGlobalKeyDown(droppedPasteKey);
+    assert.ok(timers.size >= 1, 'fallback timer queued when Ctrl+V hits non-editable sheetContainer');
+    // Fire fallback timer (no native paste arrived), then fire clipboard read timeout timers
+    for (let step = 0; step < 5; step++) {
+      const batch = [...timers.entries()];
+      timers.clear();
+      for (const [, t] of batch) t.fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    assert.equal(rows[8].part, '허리', 'dropped native paste recovers via fallback even when navigator.clipboard hangs');
+    assert.equal(app._isPasting, false);
+    assert.equal(app._pasteQueueActive, false);
+
+    // 5. Empty clipboard paste restores focus to sheetContainer instead of document.body
+    doc.activeElement = doc.body;
+    await app.pasteSelection('');
+    assert.equal(doc.activeElement, sheet, 'empty paste restores focus to sheetContainer');
+  } finally {
+    Date.now = origDateNow;
+  }
+});
+
 
 
 

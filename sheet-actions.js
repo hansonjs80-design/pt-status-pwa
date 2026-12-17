@@ -125,8 +125,15 @@ class PTSheetActions {
   copySelection() {
     // Whole-cell copy ends caret/IME editing before taking its snapshot. The
     // next arrow belongs to the sheet, not to the old caret or autocomplete.
+    if (this._pasteFallbackTimer) {
+      clearTimeout(this._pasteFallbackTimer);
+      this._pasteFallbackTimer = null;
+    }
     const editor = typeof document !== 'undefined' ? document.activeElement : null;
-    if (editor?.matches?.('.cell-input-element')) editor.blur();
+    if (editor?.matches?.('.cell-input-element')) {
+      editor.blur();
+      if (editor.isConnected && editor.dataset?.committed === "true") editor.remove?.();
+    }
     if (this.autocompleteState) this.closeAutocompleteMenu();
     this.pendingCut = null;
     const colKeys = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote", "visitTime"];
@@ -213,17 +220,27 @@ class PTSheetActions {
   async readClipboardForPaste(suppliedText, suppliedHtml = "") {
     let text = suppliedText ?? "";
     let html = suppliedHtml;
+    const withTimeout = (promise, ms = 800) => {
+      if (typeof setTimeout !== "function") return promise;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("clipboard read timeout")), ms);
+        Promise.resolve(promise).then(
+          value => { clearTimeout(timer); resolve(value); },
+          err => { clearTimeout(timer); reject(err); }
+        );
+      });
+    };
     if (suppliedText === undefined && navigator.clipboard?.read) {
       try {
-        for (const item of await navigator.clipboard.read()) {
-          if (!text && item.types.includes("text/plain")) text = await (await item.getType("text/plain")).text();
-          if (!html && item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
+        for (const item of await withTimeout(navigator.clipboard.read())) {
+          if (!text && item.types.includes("text/plain")) text = await withTimeout(item.getType("text/plain").then(blob => blob.text()));
+          if (!html && item.types.includes("text/html")) html = await withTimeout(item.getType("text/html").then(blob => blob.text()));
         }
       } catch { /* Text-only clipboard access remains a fallback. */ }
     }
     if (!text && suppliedText === undefined && navigator.clipboard && navigator.clipboard.readText) {
       try {
-        text = await navigator.clipboard.readText();
+        text = await withTimeout(navigator.clipboard.readText());
       } catch (err) {
         text = this.clipboardBuffer;
       }
@@ -234,15 +251,52 @@ class PTSheetActions {
     return { text, html };
   }
 
-  async pasteSelection(suppliedText, suppliedHtml = "") {
+  pasteSelection(suppliedText, suppliedHtml = "") {
+    if (this._pasteFallbackTimer) {
+      clearTimeout(this._pasteFallbackTimer);
+      this._pasteFallbackTimer = null;
+    }
     if (this.getHistoryNoteRange()) return this.pasteHistoryNotes(suppliedText, suppliedHtml);
-    if (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput) {
+    // When suppliedText is already available from the native paste event and no
+    // prior async paste is in flight, execute synchronously so rapid consecutive
+    // Ctrl+V / Arrow / Ctrl+V sequences never race or lose focus.
+    if (suppliedText !== undefined && !this._pasteQueueActive) {
+      try {
+        this.applyPastePayload(suppliedText, suppliedHtml);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      return Promise.resolve();
+    }
+    const previous = this._pasteQueue || Promise.resolve();
+    const run = previous.catch(() => {}).then(async () => {
+      this._pasteQueueActive = true;
+      try {
+        if (this.getHistoryNoteRange()) return await this.pasteHistoryNotes(suppliedText, suppliedHtml);
+        if (typeof document !== "undefined" &&
+            (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput)) {
+          document.activeElement?.blur?.();
+        }
+        const { text, html } = suppliedText !== undefined
+          ? { text: suppliedText, html: suppliedHtml }
+          : await this.readClipboardForPaste(suppliedText, suppliedHtml);
+        this.applyPastePayload(text, html);
+      } finally {
+        this._pasteQueueActive = false;
+      }
+    });
+    this._pasteQueue = run;
+    return run;
+  }
+
+  applyPastePayload(text, html = "") {
+    if (typeof document !== "undefined" &&
+        (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput)) {
       document.activeElement?.blur?.();
     }
-    if (typeof this.captureHistory === "function") this.captureHistory();
-    const { text, html } = await this.readClipboardForPaste(suppliedText, suppliedHtml);
     if (!text) {
       this.showSaveIndicator("붙여넣을 데이터가 없습니다.", true);
+      this.elSheetContainer?.focus?.({ preventScroll: true });
       return;
     }
 
@@ -258,10 +312,14 @@ class PTSheetActions {
 
     this._isPasting = true;
     try {
+      this.isSelectingRange = false;
+      this._isRowDragging = false;
+      this._sheetPointerDownAt = 0;
+      this.clipboardArrowModifierHandoff = false;
       const colKeys = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote", "visitTime"];
       const rows = this.getCurrentRows();
       // Capture after clipboard reads and row normalization, directly before mutation.
-      this.captureHistory();
+      if (typeof this.captureHistory === "function") this.captureHistory();
 
       const grid = this.parseClipboardGrid(text);
       const htmlColors = this.parseClipboardHtmlColors(html);
@@ -354,7 +412,7 @@ class PTSheetActions {
       this.renderClipboardSelection();
       if (sourceSelection?.rowSelection && startCol === 0) {
         this.selectRowRange(startRow, startRow + grid.length - 1, Math.min(sourceSelection.maxCol, colKeys.length - 1));
-        this.elSheetContainer.focus({ preventScroll: true });
+        this.elSheetContainer?.focus?.({ preventScroll: true });
       } else {
         const cell = this.elTableBody?.querySelector(`[data-row="${startRow}"][data-col="${colKeys[startCol]}"]`);
         if (cell) {
@@ -363,8 +421,8 @@ class PTSheetActions {
           const endCol = Math.min(colKeys.length - 1, startCol + Math.max(...grid.map(row => row.length)) - 1);
           this.rangeEnd = { rowIdx: startRow + grid.length - 1, colIdx: endCol, colKey: colKeys[endCol] };
           this.updateRangeSelection();
-          this.elSheetContainer.focus({ preventScroll: true });
         }
+        this.elSheetContainer?.focus?.({ preventScroll: true });
       }
 
       if (typeof clearTimeout === "function") clearTimeout(this.historyCurrentScrollTimer);
@@ -388,7 +446,7 @@ class PTSheetActions {
         }
       } else {
         const pastedCell = this.elTableBody?.querySelector(`[data-row="${startRow}"][data-col="${colKeys[startCol]}"]`);
-        pastedCell?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        pastedCell?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       }
     } finally {
       this._isPasting = false;

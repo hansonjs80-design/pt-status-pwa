@@ -179,6 +179,36 @@ class PTSheetKeyboard {
     return true;
   }
 
+  matchesCtrlShortcut(e, letter, hangulChar = "") {
+    if (!(e?.ctrlKey || e?.metaKey) || e.altKey) return false;
+    const keyLower = String(e.key || "").toLowerCase();
+    const code = `Key${letter.toUpperCase()}`;
+    return keyLower === letter || e.code === code || (Boolean(hangulChar) && e.key === hangulChar);
+  }
+
+  schedulePasteFallback() {
+    if (typeof setTimeout !== "function") return;
+    if (this._pasteFallbackTimer) {
+      clearTimeout(this._pasteFallbackTimer);
+      this._pasteFallbackTimer = null;
+    }
+    const triggeredAt = Date.now();
+    this._pasteFallbackTimer = setTimeout(() => {
+      this._pasteFallbackTimer = null;
+      if (this._recordsRestorePending || this.isBlockingModalOpen?.()) return;
+      if ((this._lastNativePasteAt || 0) >= triggeredAt) return;
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      if (active?.matches?.("input, textarea, [contenteditable='true']") &&
+          !active.matches?.(".cell-input-element") &&
+          !this.isInactiveTextControl?.(active)) return;
+      if (active?.matches?.(".cell-input-element:not(.is-armed)") &&
+          !this.isInactiveTextControl?.(active)) return;
+      if (!this.crossDateSelection && !this.activeCell && !this.selectedRange &&
+          this.selectedRowIdx === null && this.selectedColKey === null) return;
+      void this.pasteSelection();
+    }, 50);
+  }
+
   handleClipboardArrowHandoff(e) {
     // Copy/Cut and the next arrow can overlap one held Ctrl/Cmd press. Until
     // that press ends, arrows move the clipboard destination one cell at a time.
@@ -187,13 +217,14 @@ class PTSheetKeyboard {
       this.clipboardArrowModifierHandoff = false;
       return false;
     }
+    const effectiveArrow = ["Process", "Unidentified"].includes(e.key) && e.code ? e.code : e.key;
     if (!this.clipboardArrowModifierHandoff || !this.clipboardSelection ||
         this.clipboardSelection.date !== this.currentDate || !(e.ctrlKey || e.metaKey) || e.altKey ||
-        !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return false;
+        !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(effectiveArrow)) return false;
     if (e.target !== this.elSheetContainer && !e.target?.closest?.('#sheetContainer')) return false;
     e.preventDefault(); e.stopPropagation();
     this.elSheetContainer.dispatchEvent(new KeyboardEvent('keydown', {
-      key: e.key, code: e.code, shiftKey: e.shiftKey, repeat: e.repeat,
+      key: effectiveArrow, code: e.code || effectiveArrow, shiftKey: e.shiftKey, repeat: e.repeat,
       bubbles: true, cancelable: true,
     }));
     return true;
@@ -416,8 +447,11 @@ class PTSheetKeyboard {
         // Eligible Enter events already run the shared Apply button action above.
         if (e.target.closest?.("button, #searchPromptModal")) return;
       }
-      else if (isCtrlOrMeta && keyLower === "c") this.copySelection();
-      else if (isCtrlOrMeta && keyLower === "v") return; // Let native paste deliver text and HTML to the shared paste handler.
+      else if (this.matchesCtrlShortcut(e, "c", "ㅊ")) this.copySelection();
+      else if (this.matchesCtrlShortcut(e, "v", "ㅍ")) {
+        this.schedulePasteFallback();
+        return; // Let native paste deliver text and HTML to the shared paste handler.
+      }
       else if (this.isSearchShortcut(e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -507,38 +541,41 @@ class PTSheetKeyboard {
     }
 
     // 1) Copy (Ctrl+C / Cmd+C)
-    if (isCtrlOrMeta && keyLower === EXCEL_SHORTCUTS.COPY.key) {
+    if (this.matchesCtrlShortcut(e, EXCEL_SHORTCUTS.COPY.key, "ㅊ")) {
       e.preventDefault();
       this.copySelection();
       return;
     }
 
     // 2) Cut (Ctrl+X / Cmd+X)
-    if (isCtrlOrMeta && keyLower === EXCEL_SHORTCUTS.CUT.key) {
+    if (this.matchesCtrlShortcut(e, EXCEL_SHORTCUTS.CUT.key, "ㅌ")) {
       e.preventDefault();
       this.cutSelection();
       return;
     }
 
     // 3) Paste (Ctrl+V / Cmd+V)
-    if (isCtrlOrMeta && keyLower === EXCEL_SHORTCUTS.PASTE.key) return; // Native paste supplies clipboardData.
+    if (this.matchesCtrlShortcut(e, EXCEL_SHORTCUTS.PASTE.key, "ㅍ")) {
+      this.schedulePasteFallback();
+      return; // Native paste supplies clipboardData; fallback recovers if browser drops paste on non-editable container.
+    }
 
     // 4) Select All (Ctrl+A / Cmd+A)
-    if (isCtrlOrMeta && keyLower === EXCEL_SHORTCUTS.SELECT_ALL.key) {
+    if (this.matchesCtrlShortcut(e, EXCEL_SHORTCUTS.SELECT_ALL.key, "ㅁ")) {
       e.preventDefault();
       this.selectAllCells();
       return;
     }
 
     // 5) Quick Save (Ctrl+S / Cmd+S)
-    if (isCtrlOrMeta && keyLower === EXCEL_SHORTCUTS.SAVE.key) {
+    if (this.matchesCtrlShortcut(e, EXCEL_SHORTCUTS.SAVE.key, "ㄴ")) {
       e.preventDefault();
       this.saveDataStore();
       return;
     }
 
     // 6) Print / Preview Modal (Ctrl+P / Cmd+P)
-    if (isCtrlOrMeta && keyLower === EXCEL_SHORTCUTS.PRINT.key) {
+    if (this.matchesCtrlShortcut(e, EXCEL_SHORTCUTS.PRINT.key, "ㅔ")) {
       e.preventDefault();
       this.openPreviewModal();
       return;
