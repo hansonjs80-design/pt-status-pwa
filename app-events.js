@@ -538,7 +538,7 @@ class PTAppEvents {
       if (e.key === "ArrowLeft" || e.code === "ArrowLeft") this.presetLeftKeyHeld = false;
       this.releaseEditorNavigationKey?.(e);
     });
-    document.addEventListener("mousedown", () => {
+    document.addEventListener("mousedown", (e) => {
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
       this.historyApplyBlockedKey = null;
@@ -546,6 +546,9 @@ class PTAppEvents {
       this.presetLeftKeyHeld = false;
       this.leftEditHandoffUntil = 0;
       this.clipboardArrowModifierHandoff = false;
+      if (!(e.ctrlKey || e.metaKey) || !e.target?.closest?.(".excel-cell")) {
+        this.pasteArrowModifierHandoffDate = null;
+      }
       this.clearEditorNavigationHandoff?.();
     }, true);
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
@@ -557,6 +560,8 @@ class PTAppEvents {
       this.clearEditorNavigationHandoff?.();
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
+      this.clipboardArrowModifierHandoff = false;
+      this.pasteArrowModifierHandoffDate = null;
       this._cellLanguageToggleDown = null;
       this.cancelSheetPointerInteraction?.();
       this.endColumnResize?.();

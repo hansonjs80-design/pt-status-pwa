@@ -117,6 +117,9 @@ class PTTableView {
         // Cell Mouse Down handler (Start Drag Selection)
         td.addEventListener("mousedown", (e) => {
           if (e.button !== 0) return; // Only Left Click
+          const fromPasteModifierHandoff = Boolean(
+            (e.ctrlKey || e.metaKey) && this.pasteArrowModifierHandoffDate === this.currentDate
+          );
           if (!this._recordsRestorePending) {
             this.directHistorySearchKeyHeld = false;
             this.directHistorySearchKeyHeldUntil = 0;
@@ -126,6 +129,7 @@ class PTTableView {
             this.leftEditHandoffUntil = 0;
             this.clearEditorNavigationHandoff?.();
             this.clipboardArrowModifierHandoff = false;
+            this.pasteArrowModifierHandoffDate = null;
             const appShell = typeof document !== "undefined" ? document.querySelector?.(".excel-app") : null;
             if (appShell?.inert) appShell.inert = false;
             const sections = typeof document !== "undefined" ? (document.querySelectorAll?.(".excel-ribbon, .formula-bar, .excel-workspace") || []) : [];
@@ -134,7 +138,7 @@ class PTTableView {
             }
           }
           if (e.target.closest(".cell-fill-handle") || e.target.closest(".gender-dropdown-btn")) return;
-          if (e.ctrlKey || e.metaKey) { e.preventDefault(); this.toggleCellSelection(rowIdx, colIdx); return; }
+          if ((e.ctrlKey || e.metaKey) && !fromPasteModifierHandoff) { e.preventDefault(); this.toggleCellSelection(rowIdx, colIdx); return; }
           // If already editing inside this cell's focused input, don't interrupt text cursor
           const isFocusedOwnEditor = typeof document !== "undefined" &&
             document.activeElement === e.target &&

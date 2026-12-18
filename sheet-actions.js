@@ -357,39 +357,73 @@ class PTSheetActions {
       const pastedAt = new Date();
       // Allocate the destination once. addNewRow saves and rebuilds the table;
       // calling it for each pasted row caused repeated renders and undo entries.
-      const missingRows = startRow + grid.length - rows.length;
+      const discreteTargets = this.selectedCellSet?.size > 1 && this.selectedCellKind === "current" &&
+        grid.length === 1 && grid[0].length === 1
+        ? [...this.selectedCellSet].map(id => id.split(":").map(Number))
+        : null;
+      const maxTargetRow = discreteTargets
+        ? Math.max(...discreteTargets.map(([r]) => r))
+        : startRow + grid.length - 1;
+      const missingRows = maxTargetRow + 1 - rows.length;
       if (missingRows > 0) rows.push(...this.createDefaultEmptyRows(missingRows));
-      // Apply grid data to rows
-      grid.forEach((rowVals, rOffset) => {
-        const r = startRow + rOffset;
-        let includesName = false;
-        rowVals.forEach((val, cOffset) => {
-          if (sourceSelection?.cells && !sourceSelection.cells.includes(`${sourceSelection.minRow+rOffset}:${sourceSelection.minCol+cOffset}`)) return;
-          const c = startCol + cOffset;
-          if (c < colKeys.length) {
-            const k = colKeys[c];
-            if (k) {
-              const trimmed = val.trim();
-              if (k === "name" && trimmed) includesName = true;
-              rows[r][k] = k === "gender" ? this.normalizeGenderInput(trimmed)
-                : k === "writer" ? this.normalizeWriterInput(trimmed) : trimmed;
-              const external = htmlColors?.[rOffset]?.[cOffset];
-              if (external?.text === trimmed) this.applyPastedCellColors(rows[r], k, external.formatting);
-              else {
-                const formatting = sourceSelection?.formatting?.[rOffset]?.[cOffset];
-                if (formatting) this.applyCopiedCellFormatting(rows[r], k, formatting);
+
+      let focusRow = startRow;
+      let focusCol = startCol;
+      if (discreteTargets) {
+        const val = grid[0][0];
+        const trimmed = val.trim();
+        const external = htmlColors?.[0]?.[0];
+        const formatting = sourceSelection?.formatting?.[0]?.[0];
+        for (const [r, c] of discreteTargets) {
+          if (c < 0 || c >= colKeys.length) continue;
+          const k = colKeys[c];
+          if (!k) continue;
+          let includesName = k === "name" && Boolean(trimmed);
+          rows[r][k] = k === "gender" ? this.normalizeGenderInput(trimmed)
+            : k === "writer" ? this.normalizeWriterInput(trimmed) : trimmed;
+          if (external?.text === trimmed) this.applyPastedCellColors(rows[r], k, external.formatting);
+          else if (formatting) this.applyCopiedCellFormatting(rows[r], k, formatting);
+          if (this.applyCompoundPatientInput(rows[r], k, val)) includesName = true;
+          if (includesName && String(rows[r].name ?? "").trim()) this.setVisitTimeNow(rows[r], pastedAt);
+        }
+        const lastClicked = this._lastToggledCell && this._lastToggledCell.kind === "current" &&
+          this.selectedCellSet.has(`${this._lastToggledCell.rowIdx}:${this._lastToggledCell.colIdx}`)
+          ? [this._lastToggledCell.rowIdx, this._lastToggledCell.colIdx]
+          : discreteTargets[discreteTargets.length - 1];
+        [focusRow, focusCol] = lastClicked;
+      } else {
+        // Apply grid data to rows
+        grid.forEach((rowVals, rOffset) => {
+          const r = startRow + rOffset;
+          let includesName = false;
+          rowVals.forEach((val, cOffset) => {
+            if (sourceSelection?.cells && !sourceSelection.cells.includes(`${sourceSelection.minRow+rOffset}:${sourceSelection.minCol+cOffset}`)) return;
+            const c = startCol + cOffset;
+            if (c < colKeys.length) {
+              const k = colKeys[c];
+              if (k) {
+                const trimmed = val.trim();
+                if (k === "name" && trimmed) includesName = true;
+                rows[r][k] = k === "gender" ? this.normalizeGenderInput(trimmed)
+                  : k === "writer" ? this.normalizeWriterInput(trimmed) : trimmed;
+                const external = htmlColors?.[rOffset]?.[cOffset];
+                if (external?.text === trimmed) this.applyPastedCellColors(rows[r], k, external.formatting);
+                else {
+                  const formatting = sourceSelection?.formatting?.[rOffset]?.[cOffset];
+                  if (formatting) this.applyCopiedCellFormatting(rows[r], k, formatting);
+                }
               }
             }
-          }
+          });
+          rowVals.forEach((value, offset) => {
+            if (!sourceSelection?.cells || sourceSelection.cells.includes(`${sourceSelection.minRow+rOffset}:${sourceSelection.minCol+offset}`)) {
+              if (this.applyCompoundPatientInput(rows[r], colKeys[startCol + offset], value)) includesName = true;
+            }
+          });
+          // Apply after every pasted field so an old copied visitTime cannot win.
+          if (includesName && String(rows[r].name ?? "").trim()) this.setVisitTimeNow(rows[r], pastedAt);
         });
-        rowVals.forEach((value, offset) => {
-          if (!sourceSelection?.cells || sourceSelection.cells.includes(`${sourceSelection.minRow+rOffset}:${sourceSelection.minCol+offset}`)) {
-            if (this.applyCompoundPatientInput(rows[r], colKeys[startCol + offset], value)) includesName = true;
-          }
-        });
-        // Apply after every pasted field so an old copied visitTime cannot win.
-        if (includesName && String(rows[r].name ?? "").trim()) this.setVisitTimeNow(rows[r], pastedAt);
-      });
+      }
 
       // Pasting a history range is also an application to the current date.
       // Remember its actual destination so closing search restores No. there.
@@ -410,20 +444,27 @@ class PTSheetActions {
       this.showSaveIndicator("붙여넣기 완료됨");
       this.clipboardSelection = null;
       this.renderClipboardSelection();
-      if (sourceSelection?.rowSelection && startCol === 0) {
+      if (sourceSelection?.rowSelection && startCol === 0 && !discreteTargets) {
         this.selectRowRange(startRow, startRow + grid.length - 1, Math.min(sourceSelection.maxCol, colKeys.length - 1));
         this.elSheetContainer?.focus?.({ preventScroll: true });
       } else {
-        const cell = this.elTableBody?.querySelector(`[data-row="${startRow}"][data-col="${colKeys[startCol]}"]`);
+        const cell = this.elTableBody?.querySelector(`[data-row="${focusRow}"][data-col="${colKeys[focusCol]}"]`);
         if (cell) {
-          this.selectCell(startRow, colKeys[startCol], cell, false);
-          this.rangeStart = { rowIdx: startRow, colIdx: startCol, colKey: colKeys[startCol] };
-          const endCol = Math.min(colKeys.length - 1, startCol + Math.max(...grid.map(row => row.length)) - 1);
-          this.rangeEnd = { rowIdx: startRow + grid.length - 1, colIdx: endCol, colKey: colKeys[endCol] };
-          this.updateRangeSelection();
+          this.selectCell(focusRow, colKeys[focusCol], cell, false);
+          if (!discreteTargets) {
+            this.rangeStart = { rowIdx: startRow, colIdx: startCol, colKey: colKeys[startCol] };
+            const endCol = Math.min(colKeys.length - 1, startCol + Math.max(...grid.map(row => row.length)) - 1);
+            this.rangeEnd = { rowIdx: startRow + grid.length - 1, colIdx: endCol, colKey: colKeys[endCol] };
+            this.updateRangeSelection();
+          }
         }
         this.elSheetContainer?.focus?.({ preventScroll: true });
       }
+      // Keep modifier handoff active until the user releases Ctrl/Cmd from Ctrl+V
+      // so consecutive Ctrl+V -> Arrow / Click never jumps to the first/last record
+      // or merges back with the first pasted cell.
+      this.clipboardArrowModifierHandoff = true;
+      this.pasteArrowModifierHandoffDate = this.currentDate;
 
       if (typeof clearTimeout === "function") clearTimeout(this.historyCurrentScrollTimer);
       if (isHistoryActive) {

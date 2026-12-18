@@ -3414,6 +3414,202 @@ test('consecutive copy/paste under Korean IME, dropped native paste, stalled cli
   }
 });
 
+test('consecutive gender cell paste never jumps back to the first pasted cell on overlapping Ctrl/Cmd+Arrow, Ctrl/Cmd+Click, or discrete multi-select paste', async () => {
+  const docListeners = [];
+  let activeEl = null;
+  const doc = {
+    body: { tagName: 'BODY', focus() { activeEl = this; }, blur() {} },
+    documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} } },
+    get activeElement() { return activeEl; },
+    set activeElement(v) { activeEl = v; },
+    addEventListener(type, fn, capture) { docListeners.push({ type, fn, capture: Boolean(capture) }); },
+    createElement(tag) {
+      const el = makeElement(tag, doc);
+      el.isConnected = true;
+      el.setAttribute ||= (k, v) => { el[k] = v; };
+      el.removeAttribute ||= k => { delete el[k]; };
+      el.hasAttribute ||= k => k in el;
+      el.blur ||= () => { if (doc.activeElement === el) doc.activeElement = doc.body; el.dispatchEvent({ type: 'blur', target: el }); };
+      el.scrollIntoView ||= () => {};
+      return el;
+    },
+    createDocumentFragment() {
+      const f = makeElement('fragment', doc);
+      f.tagName = 'FRAGMENT';
+      return f;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    hasFocus: () => true,
+  };
+  activeEl = doc.body;
+
+  const context = vm.createContext({
+    console, Date, Math, Number, String, Array, Object, Map, Set, WeakMap, Promise, JSON, RegExp, Error,
+    KeyboardEvent: function KeyboardEvent(type, init = {}) {
+      return {
+        type, key: init.key || '', code: init.code || '',
+        ctrlKey: Boolean(init.ctrlKey), metaKey: Boolean(init.metaKey),
+        shiftKey: Boolean(init.shiftKey), altKey: Boolean(init.altKey),
+        repeat: Boolean(init.repeat), isComposing: Boolean(init.isComposing),
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {}, stopImmediatePropagation() {},
+      };
+    },
+    Event: function Event(type, init = {}) { return { type, bubbles: Boolean(init.bubbles) }; },
+    window: { innerWidth: 1200, innerHeight: 800, addEventListener() {} },
+    document: doc,
+    navigator: { platform: 'Win32', userAgent: 'Windows NT 10.0', clipboard: { writeText: async () => {} } },
+    localStorage: { getItem: () => null, setItem() {} },
+    setTimeout, clearTimeout,
+  });
+  vm.runInContext(`${source}\nglobalThis.PTApp = PTApp;`, context);
+  const app = Object.create(context.PTApp.prototype);
+
+  const sheet = makeElement('div', doc);
+  sheet.id = 'sheetContainer';
+  sheet.isConnected = true;
+  sheet.blur = () => {};
+  const origSheetDispatch = sheet.dispatchEvent.bind(sheet);
+  sheet.dispatchEvent = ev => {
+    ev.target ||= sheet;
+    origSheetDispatch(ev);
+    if (ev.type === 'keydown' && !ev.defaultPrevented) app.handleGlobalKeyDown(ev);
+    return true;
+  };
+  const tbody = makeElement('tbody', doc);
+  tbody.isConnected = true;
+  const origAppendChild = tbody.appendChild.bind(tbody);
+  tbody.appendChild = child => {
+    if (child?.tagName === 'FRAGMENT') {
+      for (const row of [...child.children]) origAppendChild(row);
+      return child;
+    }
+    return origAppendChild(child);
+  };
+  Object.defineProperty(tbody, 'innerHTML', {
+    set(v) { if (v === '') tbody.children.length = 0; },
+    get() { return ''; },
+  });
+  sheet.appendChild(tbody);
+  tbody.querySelector = sel => {
+    const m = sel.match(/\[data-row="(\d+)"\]\[data-col="(\w+)"\]/);
+    if (m) {
+      for (const tr of tbody.children) {
+        for (const td of tr.children) {
+          if (String(td.dataset?.row) === m[1] && td.dataset?.col === m[2]) return td;
+        }
+      }
+    }
+    return null;
+  };
+  tbody.querySelectorAll = sel => {
+    if (sel.includes('.excel-row')) return [...tbody.children];
+    if (sel.includes('.excel-cell')) return tbody.children.flatMap(tr => tr.children.filter(c => c.classList?.contains?.('excel-cell')));
+    return [];
+  };
+
+  // Row 0 & Row 1 have patients; rows 2..8 are blank gender targets
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    no: String(i + 1),
+    gender: i === 0 ? 'F' : '',
+    chartNo: i <= 1 ? String(100 + i) : '',
+    name: i <= 1 ? `환자${i}` : '',
+    part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '', visitTime: '',
+  }));
+
+  Object.assign(app, {
+    currentDate: '2026-12-18',
+    dataStore: { '2026-12-18': rows },
+    editHistory: new Map(),
+    pendingSyncDates: new Set(),
+    activePushes: new Map(),
+    syncTimers: new Map(),
+    columnFormatting: {},
+    elSheetContainer: sheet,
+    elTableBody: tbody,
+    elFormulaInput: makeElement('input', doc),
+    elCellAddress: makeElement('span', doc),
+    elSelectedCellCoords: makeElement('span', doc),
+    elSearchInput: makeElement('input', doc),
+    getCurrentRows: () => rows,
+    createDefaultEmptyRows: n => Array.from({ length: n }, () => ({ no: '', gender: '', chartNo: '', name: '', part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '', visitTime: '' })),
+    saveDataStore: () => Promise.resolve(),
+    persistDataStore: () => Promise.resolve(),
+    showSaveIndicator() {}, updateSidebarStats() {}, updateHistoryButtons() {},
+    captureHistory() {}, updateFontColorIndicator() {}, updateBackgroundColorIndicator() {},
+    updateUnderlineIndicator() {}, updateActiveHeaders() {},
+    updateHistoryDestinationHighlight() {}, ensureCurrentCellVisible() {},
+    syncMainColumnWidths() {}, applyCellFormatting() {},
+    renderColoredText(td, row, key) { td.textContent = row?.[key] || ''; },
+    captureCellFormatting: () => null,
+    getNewPatientRowFlags: list => list.map(() => false),
+    restoreCurrentTableHeader() {}, captureSearchPromptFocus: () => null,
+    captureHistorySearchSelection: () => null, restoreSearchPromptFocus() {},
+    clearCrossDateSelection() { this.crossDateSelection = null; },
+    renderClipboardSelection() {}, closeAutocompleteMenu() {},
+    closeGenderDropdown() {}, hideContextMenu() {}, cancelFillDrag() {},
+    getHistoryNoteRange: () => null, isBlockingModalOpen: () => false,
+    isSearchDialogOpen: () => false, usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor', loadSearchHistory: async () => {},
+  });
+
+  app.renderTable();
+
+  // Copy row 0 gender ('F')
+  app.selectCell(0, 'gender', tbody.querySelector('[data-row="0"][data-col="gender"]'), false);
+  app.copySelection();
+  assert.equal(app.clipboardBuffer, 'F');
+
+  // 1. Paste into row 2, then press ArrowDown while Ctrl is still held -> must move to row 3, NOT jump back to row 1 (last patient)!
+  app.selectCell(2, 'gender', tbody.querySelector('[data-row="2"][data-col="gender"]'), false);
+  await app.pasteSelection('F');
+  assert.equal(rows[2].gender, 'F');
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 2, colKey: 'gender' });
+
+  const heldCtrlDown = {
+    type: 'keydown', key: 'ArrowDown', code: 'ArrowDown', ctrlKey: true, metaKey: false,
+    altKey: false, shiftKey: false, target: sheet,
+    defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {}, stopImmediatePropagation() {},
+  };
+  app.handleGlobalKeyDown(heldCtrlDown);
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 3, colKey: 'gender' }, 'overlapping Ctrl+ArrowDown right after paste must advance 1 row, not jump to last patient');
+
+  await app.pasteSelection('F');
+  assert.equal(rows[3].gender, 'F');
+
+  // 2. Clicking row 6 gender cell while Ctrl is STILL held from Ctrl+V must select row 6 directly,
+  //    not merge with row 3 into a discrete selection whose minRow jumps back to row 3 on next Ctrl+V!
+  const cell6 = tbody.querySelector('[data-row="6"][data-col="gender"]');
+  cell6.dispatchEvent({
+    type: 'mousedown', button: 0, ctrlKey: true, metaKey: false, shiftKey: false,
+    target: cell6, preventDefault() {},
+  });
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 6, colKey: 'gender' }, 'overlapping Ctrl+Click after paste selects clicked cell directly');
+  assert.equal(app.selectedCellSet, null, 'overlapping Ctrl+Click after paste must not create discrete multi-selection with previous pasted cell');
+
+  await app.pasteSelection('F');
+  assert.equal(rows[6].gender, 'F');
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 6, colKey: 'gender' }, 'paste lands on row 6 and stays on row 6');
+
+  // 3. After releasing Ctrl, deliberate Ctrl+Click of row 4 + row 8 + single-cell paste writes both and stays on last clicked cell (row 8)
+  app.releaseHistorySearchKey({ key: 'Control', code: 'ControlLeft' });
+  app.selectCell(4, 'gender', tbody.querySelector('[data-row="4"][data-col="gender"]'), false);
+  const cell8 = tbody.querySelector('[data-row="8"][data-col="gender"]');
+  cell8.dispatchEvent({
+    type: 'mousedown', button: 0, ctrlKey: true, metaKey: false, shiftKey: false,
+    target: cell8, preventDefault() {},
+  });
+  assert.equal(app.selectedCellSet?.size, 2, 'deliberate Ctrl+Click after releasing modifier still multi-selects');
+  await app.pasteSelection('F');
+  assert.equal(rows[4].gender, 'F', 'discrete multi-select single-cell paste fills first selected cell');
+  assert.equal(rows[8].gender, 'F', 'discrete multi-select single-cell paste fills second selected cell');
+  assert.deepEqual({ ...app.activeCell }, { rowIdx: 8, colKey: 'gender' }, 'focus stays on last clicked cell (row 8), never jumping back to first cell (row 4)');
+});
+
 
 
 

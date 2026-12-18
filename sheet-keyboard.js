@@ -138,6 +138,7 @@ class PTSheetKeyboard {
       ["ControlLeft", "ControlRight", "MetaLeft", "MetaRight"].includes(e.code);
     if (isModifier) {
       this.clipboardArrowModifierHandoff = false;
+      this.pasteArrowModifierHandoffDate = null;
       this.searchPromptModifierHeld = false;
     }
     if (isModifier || ["f", "ㄹ"].includes(key) || e.code === "KeyF" || e.keyCode === 70) {
@@ -210,16 +211,20 @@ class PTSheetKeyboard {
   }
 
   handleClipboardArrowHandoff(e) {
-    // Copy/Cut and the next arrow can overlap one held Ctrl/Cmd press. Until
+    // Copy/Cut/Paste and the next arrow can overlap one held Ctrl/Cmd press. Until
     // that press ends, arrows move the clipboard destination one cell at a time.
     // A newly pressed modifier is deliberate and retains the normal shortcuts.
     if (['Control','Meta'].includes(e.key)) {
       this.clipboardArrowModifierHandoff = false;
+      this.pasteArrowModifierHandoffDate = null;
       return false;
     }
     const effectiveArrow = ["Process", "Unidentified"].includes(e.key) && e.code ? e.code : e.key;
-    if (!this.clipboardArrowModifierHandoff || !this.clipboardSelection ||
-        this.clipboardSelection.date !== this.currentDate || !(e.ctrlKey || e.metaKey) || e.altKey ||
+    const hasClipboardHandoffScope = Boolean(
+      this.clipboardSelection?.date === this.currentDate ||
+      this.pasteArrowModifierHandoffDate === this.currentDate
+    );
+    if (!this.clipboardArrowModifierHandoff || !hasClipboardHandoffScope || !(e.ctrlKey || e.metaKey) || e.altKey ||
         !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(effectiveArrow)) return false;
     if (e.target !== this.elSheetContainer && !e.target?.closest?.('#sheetContainer')) return false;
     e.preventDefault(); e.stopPropagation();
@@ -302,6 +307,7 @@ class PTSheetKeyboard {
         this.leftEditHandoffUntil = 0;
         this.clearEditorNavigationHandoff?.();
         this.clipboardArrowModifierHandoff = false;
+        this.pasteArrowModifierHandoffDate = null;
         if (editingCell) e.target.blur();
         this.closeAutocompleteMenu();
         this.closeGenderDropdown();

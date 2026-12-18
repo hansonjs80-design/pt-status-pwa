@@ -38,6 +38,7 @@ class PTSheetSelection {
     this.elTableBody.querySelectorAll(".cell-focused, .active-row").forEach(el => el.classList.remove("cell-focused", "active-row"));
     if (cells.size) {
       this.selectedCellSet = cells; this.selectedCellKind = kind;
+      this._lastToggledCell = cells.has(id) ? { rowIdx: row, colIdx: col, kind } : null;
       const positions = [...cells].map(id => id.split(":").map(Number));
       const range = { minRow: Math.min(...positions.map(p=>p[0])), maxRow: Math.max(...positions.map(p=>p[0])), minCol: Math.min(...positions.map(p=>p[1])), maxCol: Math.max(...positions.map(p=>p[1])) };
       if (kind === "history") this.crossDateSelection = { ...range, startRow: range.minRow, startCol: range.minCol, endRow: row, endCol: col };
@@ -65,6 +66,7 @@ class PTSheetSelection {
   clearHeaderSelections() {
     this.horizontalSelectionMode = null;
     this.selectedCellSet = null; this.selectedCellKind = null;
+    this._lastToggledCell = null;
     this.elTableBody?.querySelectorAll(".is-discrete-selected").forEach(cell => cell.classList.remove("is-discrete-selected"));
     this.elSheetContainer?.classList?.remove("has-cell-range");
     this.clearCrossDateSelection();
