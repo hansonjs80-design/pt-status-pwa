@@ -539,6 +539,7 @@ class PTAppEvents {
       this.releaseEditorNavigationKey?.(e);
     });
     document.addEventListener("mousedown", (e) => {
+      this.recentPasteNavigation = null;
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
       this.historyApplyBlockedKey = null;
@@ -554,6 +555,7 @@ class PTAppEvents {
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
     this.initCellWindowFocus();
     window.addEventListener("blur", () => {
+      this.recentPasteNavigation = null;
       this.searchPromptModifierHeld = false;
       this.historyApplyBlockedKey = null;
       this.presetLeftKeyHeld = false;

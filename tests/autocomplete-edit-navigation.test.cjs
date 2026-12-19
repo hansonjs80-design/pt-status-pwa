@@ -1224,6 +1224,46 @@ test('clipboard arrows ignore only the overlapping copy modifier press and prese
   }
 });
 
+test('rapid modifier re-press after paste advances one cell without taking over deliberate navigation', () => {
+  const { app, context } = createApp();
+  let now = 1000;
+  context.Date = { now: () => now };
+  context.KeyboardEvent = class { constructor(type, options) { Object.assign(this, { type }, options); } };
+  const sent = [];
+  const sheet = app.elSheetContainer = { dispatchEvent: event => sent.push(event) };
+  app.isEditingCell = () => false;
+  const cell = app.activeCell = { rowIdx: 7, colKey: 'gender' };
+  for (const modifier of ['Control','Meta']) for (const key of ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight']) {
+    const arrow = { key, target: sheet, ctrlKey: modifier==='Control', metaKey: modifier==='Meta',
+      preventDefault() {}, stopPropagation() {} };
+    const prepare = (pasteAge=80, modifierAge=25) => {
+      app.releaseHistorySearchKey({ key: modifier });
+      app.recentPasteNavigation = { date: app.currentDate, cell, at: now-pasteAge };
+      now -= modifierAge;
+      app.handleClipboardArrowHandoff({ key: modifier });
+      now += modifierAge;
+    };
+    prepare();
+    assert.equal(app.handleClipboardArrowHandoff(arrow), true);
+    assert.equal(sent.at(-1).key, key);
+    assert.equal(app.handleClipboardArrowHandoff({ ...arrow, repeat: true }), true);
+    prepare(600);
+    assert.equal(app.handleClipboardArrowHandoff(arrow), false, 'pause after paste');
+    prepare(300,200);
+    assert.equal(app.handleClipboardArrowHandoff(arrow), false, 'deliberately held modifier');
+    prepare();
+    assert.equal(app.handleClipboardArrowHandoff({ ...arrow, shiftKey: true }), false, 'range selection');
+    prepare();
+    app.activeCell = { ...cell };
+    assert.equal(app.handleClipboardArrowHandoff(arrow), false, 'new selection');
+    app.activeCell = cell;
+    prepare();
+    app.handleClipboardArrowHandoff({ key: 'Escape' });
+    assert.equal(app.handleClipboardArrowHandoff(arrow), false, 'intervening key');
+  }
+  assert.equal(sent.length, 16);
+});
+
 test('manual writer Up and Down exit and move the selection border even while IME reports composition, preserving picker navigation', () => {
   const {app}=createApp();
   let armed=false,open=false;

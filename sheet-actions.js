@@ -131,6 +131,7 @@ class PTSheetActions {
     }
     this._pasteShortcutTarget = null;
     this._pendingClipboardRead = null;
+    this.recentPasteNavigation = null;
     const editor = typeof document !== 'undefined' ? document.activeElement : null;
     if (editor?.matches?.('.cell-input-element')) {
       editor.blur();
@@ -278,6 +279,7 @@ class PTSheetActions {
       this._pasteFallbackTimer = null;
     }
     this._pasteShortcutTarget = null;
+    this.recentPasteNavigation = null;
     // A new native paste supersedes any outstanding fallback and must be
     // applied synchronously before the next keyboard/pointer event.
     this._pendingClipboardRead = null;
@@ -499,6 +501,11 @@ class PTSheetActions {
       } else {
         const pastedCell = this.elTableBody?.querySelector(`[data-row="${focusRow}"][data-col="${colKeys[focusCol]}"]`);
         pastedCell?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+      // Keep only the destination identity, never the clipboard contents.
+      if (this.activeCell && !discreteTargets && grid.length === 1 && grid[0].length === 1 &&
+          this.activeCell.rowIdx === focusRow && this.activeCell.colKey === colKeys[focusCol]) {
+        this.recentPasteNavigation = { date: this.currentDate, cell: this.activeCell, at: Date.now() };
       }
     } finally {
       this._isPasting = false;

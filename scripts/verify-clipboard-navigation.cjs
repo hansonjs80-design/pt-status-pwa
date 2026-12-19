@@ -45,9 +45,10 @@ const server = http.createServer(async (req, res) => {
       const fields = {gender:'F', no:'7', chartNo:'101', name:'가상', part:'부위', prescription:'처방', extra:'추가', writer:'K', memo:'메모', specialNote:'기록'};
       const failures = [];
       let pastes = 0, ranges = 0;
-      const press = (key, options = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      const send = (type, key, options = {}) => document.activeElement.dispatchEvent(new KeyboardEvent(type, {
         key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, bubbles:true, cancelable:true, ...options,
       }));
+      const press = (key, options) => send('keydown', key, options);
       const select = (row, col) => app.selectCell(row, col, app.elTableBody.querySelector(`[data-row="${row}"][data-col="${col}"]`));
       const paste = text => {
         const data = new DataTransfer();
@@ -59,6 +60,43 @@ const server = http.createServer(async (req, res) => {
         return focused.length === 1 && focused[0].dataset.row === String(row) && focused[0].dataset.col === col &&
           app.activeCell?.rowIdx === row && app.activeCell?.colKey === col;
       };
+      // Alternate ordinary Arrow → Ctrl/Cmd+V with a re-press of the
+      // modifier just before the arrow. Verify both data and visible focus.
+      let cycles = 0;
+      for (const [modifier, mod] of [['Control', {ctrlKey:true}], ['Meta', {metaKey:true}]]) {
+        for (const [col, value] of Object.entries(fields)) {
+          const rows = app.getCurrentRows();
+          for (let r=0; r<20; r++) Object.assign(rows[r], {name:'', chartNo:'', [col]:''});
+          Object.assign(rows[2], {name:'가상', [col]:value});
+          app.renderTable();
+          select(2,col);
+          press(modifier,mod);
+          press('c',mod);
+          send('keyup','c',mod);
+          send('keyup',modifier);
+          for (let n=1; n<=12; n++) {
+            const overlap = [4,5,9,11].includes(n);
+            const key = n <= 8 ? 'ArrowDown' : 'ArrowUp';
+            const dest = n <= 8 ? 2+n : 18-n;
+            if (overlap) press(modifier,mod);
+            press(key,overlap ? mod : {});
+            send('keyup',key,overlap ? mod : {});
+            if (!at(dest,col)) {
+              failures.push([modifier,col,'before paste',n,dest,app.activeCell]);
+              break;
+            }
+            if (!overlap) press(modifier,mod);
+            press('v',mod);
+            paste(app.clipboardBuffer);
+            send('keyup','v',mod);
+            send('keyup',modifier);
+            if (!at(dest,col) || rows[dest][col] !== value || rows[2][col] !== value)
+              failures.push([modifier,col,'after paste',n,dest,app.activeCell]);
+            cycles++;
+            if (n===3 || n===8) await new Promise(resolve=>setTimeout(resolve,n*10));
+          }
+        }
+      }
       for (const modifier of ['ctrlKey','metaKey']) for (const [col,value] of Object.entries(fields)) {
         const mod = {[modifier]:true};
         document.activeElement.blur();
@@ -102,7 +140,7 @@ const server = http.createServer(async (req, res) => {
           ranges++;
         }
       }
-      return {pastes,ranges,failures};
+      return {cycles,pastes,ranges,failures};
     });
     assert.deepEqual(checks.failures,[]);
     console.log(JSON.stringify(checks));

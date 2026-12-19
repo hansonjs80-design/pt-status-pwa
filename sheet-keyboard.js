@@ -250,22 +250,36 @@ class PTSheetKeyboard {
   }
 
   handleClipboardArrowHandoff(e) {
-    // Copy/Cut/Paste and the next arrow can overlap one held Ctrl/Cmd press. Until
-    // that press ends, arrows move the clipboard destination one cell at a time.
-    // A newly pressed modifier is deliberate and retains the normal shortcuts.
-    if (['Control','Meta'].includes(e.key) && !e.repeat) {
-      this.clipboardArrowModifierHandoff = false;
-      this.pasteArrowModifierHandoffDate = null;
+    // During a fast V → Arrow → V cycle the *next* Ctrl/Cmd can arrive
+    // just before the arrow, even after the previous modifier was released.
+    const recent = this.recentPasteNavigation;
+    if (['Control','Meta'].includes(e.key)) {
+      if (!e.repeat) {
+        this.clipboardArrowModifierHandoff = false;
+        this.pasteArrowModifierHandoffDate = null;
+        if (recent) recent.modifierAt = Date.now();
+      }
       return false;
     }
+    this.recentPasteNavigation = null;
     const effectiveArrow = ["Process", "Unidentified"].includes(e.key) && e.code ? e.code : e.key;
-    const hasClipboardHandoffScope = Boolean(
+    if (e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey) ||
+        !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(effectiveArrow)) return false;
+    if (e.target !== this.elSheetContainer && !e.target?.closest?.('#sheetContainer')) return false;
+    const held = this.clipboardArrowModifierHandoff && (
       this.clipboardSelection?.date === this.currentDate ||
       this.pasteArrowModifierHandoffDate === this.currentDate
     );
-    if (e.shiftKey || !this.clipboardArrowModifierHandoff || !hasClipboardHandoffScope || !(e.ctrlKey || e.metaKey) || e.altKey ||
-        !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(effectiveArrow)) return false;
-    if (e.target !== this.elSheetContainer && !e.target?.closest?.('#sheetContainer')) return false;
+    if (!held) {
+      // Only the first overlapping key at the unchanged single-cell destination
+      // qualifies. Holding Ctrl/Cmd deliberately still jumps to the data edge.
+      const now = Date.now();
+      if (!recent || recent.cell !== this.activeCell || recent.date !== this.currentDate ||
+          recent.modifierAt == null || now - recent.modifierAt > 120 || now - recent.at > 500 ||
+          this.crossDateSelection || this.selectedCellSet || this.isEditingCell?.()) return false;
+      this.clipboardArrowModifierHandoff = true;
+      this.pasteArrowModifierHandoffDate = this.currentDate;
+    }
     e.preventDefault(); e.stopPropagation();
     this.elSheetContainer.dispatchEvent(new KeyboardEvent('keydown', {
       key: effectiveArrow, code: e.code || effectiveArrow, shiftKey: e.shiftKey, repeat: e.repeat,
