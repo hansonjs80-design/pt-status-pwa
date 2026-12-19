@@ -1,5 +1,15 @@
 // Feature methods installed on PTApp before startup; state remains on the app instance.
 class PTSheetKeyboard {
+  // Resolve physical arrows only for sheet navigation, never for native caret movement.
+  getSheetArrowKey(event) {
+    const key = event.key;
+    if (/^Arrow(Left|Up|Right|Down)$/.test(key)) return key;
+    if (/^(Left|Up|Right|Down)$/.test(key)) return 'Arrow' + key;
+    if (key && !['Process', 'Unidentified', 'Dead'].includes(key)) return null;
+    if (/^Arrow(Left|Up|Right|Down)$/.test(event.code)) return event.code;
+    return ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'][(event.keyCode || event.which) - 37] || null;
+  }
+
   handleNextNameCellShortcut(e) {
     if (this._recordsRestorePending || e.defaultPrevented || !(e.ctrlKey || e.metaKey) ||
         e.altKey || e.shiftKey || e.isComposing ||
@@ -805,7 +815,7 @@ class PTSheetKeyboard {
     }
 
     // Row-header selection: Shift+Arrow moves endpoint, ArrowUp/ArrowDown moves entire row selection
-    const effectiveNavKey = ["Process", "Unidentified"].includes(e.key) && e.code ? e.code : e.key;
+    const effectiveNavKey = this.getSheetArrowKey(e);
     if (this.selectedRowRange && !isCtrlOrMeta && !e.altKey &&
         (effectiveNavKey === "ArrowUp" || effectiveNavKey === "ArrowDown")) {
       e.preventDefault();

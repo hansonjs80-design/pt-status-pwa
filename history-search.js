@@ -400,14 +400,22 @@ class PTHistorySearch {
     const cell = this.elTableBody.querySelector(`[data-row="${rowIdx}"][data-col="no"]`);
     if (cell) {
       this.guardNextCellInput = false;
-      this.presetLeftKeyHeld = false;
-      this.leftEditHandoffUntil = 0;
+      this.clearEditorNavigationHandoff();
       this.clipboardArrowModifierHandoff = false;
       this.cancelSheetPointerInteraction?.();
       this.selectCell(rowIdx, "no", cell, false);
       this.isCrossDateRowSelected = false;
       this.revealHistoryDestination(cell, rowIdx);
       this.focusSelectedCellEditor();
+      // Removing the focused history row can leave focus on the page after Apply.
+      // Never reclaim it from a later click, navigation, or newly opened dialog.
+      const selected = this.activeCell;
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => {
+        if (!selected || selected !== this.activeCell || this.selectedCellSet ||
+            document.visibilityState === "hidden" || document.hasFocus?.() === false ||
+            (document.activeElement !== document.body && document.activeElement !== this.elSheetContainer)) return;
+        this.restoreSelectedCellInput({ ...selected, date: target.date, armed: true });
+      });
     }
   }
 
@@ -468,8 +476,7 @@ class PTHistorySearch {
     this.directHistorySearchKeyHeldUntil = 0;
     this.historyApplyBlockedKey = null;
     this.guardNextCellInput = false;
-    this.presetLeftKeyHeld = false;
-    this.leftEditHandoffUntil = 0;
+    this.clearEditorNavigationHandoff();
     this.clipboardArrowModifierHandoff = false;
     this.closeAutocompleteMenu();
     this.closeGenderDropdown();

@@ -7,6 +7,8 @@ class PTCellInputTools {
     const cell = this.elTableBody.querySelector(`[data-row="${rowIdx}"][data-col="${colKey}"]`);
     if (!cell) return false;
     event.preventDefault(); event.stopPropagation();
+    // A held Apply key must not turn the destination into a caret editor.
+    if (event.repeat && colKey === 'no') return true;
     this.startInlineEdit(rowIdx, colKey, cell);
     return true;
   }
@@ -26,7 +28,7 @@ class PTCellInputTools {
     return true;
   }
 
-  blockInheritedNavigationInput(input, event, originalValue) {
+  hasNavigationInputGuard(input) {
     if (input?.dataset?.navigationInputGuard !== 'true') return false;
     const guardUntil = Number(input.dataset.navigationInputGuardUntil) || 0;
     if (guardUntil && Date.now() > guardUntil) {
@@ -34,6 +36,11 @@ class PTCellInputTools {
       delete input.dataset.navigationInputGuardUntil;
       return false;
     }
+    return true;
+  }
+
+  blockInheritedNavigationInput(input, event, originalValue) {
+    if (!this.hasNavigationInputGuard(input)) return false;
     if (['insertFromPaste', 'insertFromDrop'].includes(event.inputType)) {
       delete input.dataset.navigationInputGuard;
       delete input.dataset.navigationInputGuardUntil;
@@ -261,7 +268,7 @@ class PTCellInputTools {
 
     const isImeOrRepeat = Boolean(event.isComposing || event.key === "Process" || event.keyCode === 229 || event.repeat);
     const handoff = this._imeExitHandoff;
-    if (event.target?.dataset?.navigationInputGuard === "true" && isImeOrRepeat &&
+    if (isImeOrRepeat && this.hasNavigationInputGuard(event.target) &&
         ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab"].includes(keyCodeName) &&
         (!handoff || handoff.key === keyCodeName)) {
       return consume();
@@ -286,7 +293,7 @@ class PTCellInputTools {
     if (!(event.key === 'ArrowLeft' || event.code === 'ArrowLeft') || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
     // An IME can deliver another Process/229 arrow after keyup has released the
     // original key. The destination still belongs to that same handoff.
-    const inherited = event.target?.dataset?.navigationInputGuard === 'true' &&
+    const inherited = this.hasNavigationInputGuard(event.target) &&
       (event.isComposing || event.key === 'Process' || event.keyCode === 229 || event.repeat);
     // Some IMEs replay a plain ArrowLeft (without Process/229 or repeat) after
     // composition commits and keyup. It still belongs to the editor handoff.

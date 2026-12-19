@@ -62,6 +62,10 @@ class PTCellEditor {
     }
     const saved = this.cellWindowInput;
     this.cellWindowInput = null;
+    this.restoreSelectedCellInput(saved);
+  }
+
+  restoreSelectedCellInput(saved) {
     if (!saved || this._recordsRestorePending || saved.date !== this.currentDate ||
         this.activeCell?.rowIdx !== saved.rowIdx || this.activeCell?.colKey !== saved.colKey ||
         this.crossDateSelection || this.selectedColumnRange || this.selectedRowRange) return;
@@ -1203,8 +1207,9 @@ class PTCellEditor {
       const englishCandidateKey = (input._inputLanguage === "eng" || input._forcedCorrectionProjection) && this.isAutocompleteOpen() &&
         !e.ctrlKey && !e.metaKey && !e.altKey &&
         ["Enter", "NumpadEnter", "Tab", "ArrowUp", "ArrowDown"].includes(e.code || e.key);
+      const armedArrow = input.classList.contains("is-armed") && this.getSheetArrowKey?.(e);
       const isArmedNavigationKey = input.classList.contains("is-armed") && !e.altKey &&
-        ((e.ctrlKey || e.metaKey) ||
+        (armedArrow || e.ctrlKey || e.metaKey ||
          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.key) ||
          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.code));
       const nonComposingPhysicalKey = e.isComposing === false && e.keyCode !== 229 && e.which !== 229 &&
@@ -1258,9 +1263,9 @@ class PTCellEditor {
           input.setSelectionRange(input.value.length, input.value.length);
           return;
         }
-        const effectiveKey = ["Process", "Unidentified"].includes(e.key) && e.code
+        const effectiveKey = armedArrow || (["Process", "Unidentified"].includes(e.key) && e.code
           ? (e.code === "NumpadEnter" ? "Enter" : e.code)
-          : e.key;
+          : e.key);
         const shortcut = e.ctrlKey || e.metaKey || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Delete", "Backspace", "Enter", "Tab", "Escape"].includes(effectiveKey);
         const writerKey = colKey === "writer" && /^Key[A-Z]$/.test(e.code) && !e.altKey;
         if (shortcut || writerKey) {

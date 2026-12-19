@@ -2491,6 +2491,17 @@ test('Ctrl/Cmd+F while composing Korean in a non-name cell commits the cell and 
   }
 });
 
+test('expired input guards do not swallow subsequent IME arrows on a selected cell', () => {
+  const { app } = createApp([{}]);
+  for (const code of ['ArrowRight', 'ArrowLeft']) {
+    const target = { dataset: { navigationInputGuard: 'true', navigationInputGuardUntil: String(Date.now() - 500) } };
+    assert.equal(app.consumePresetLeftRepeat({
+      key: 'Process', code, keyCode: 229, target, preventDefault() {}, stopPropagation() {},
+    }), false);
+    assert.equal(target.dataset.navigationInputGuard, undefined);
+  }
+});
+
 test('after applying history, all four arrows navigate from the armed editor and manual cell selection even under Process/229 IME events and stuck drag/key guards', () => {
   const rows = [
     { name: '첫환자', chartNo: '100', part: '목' },
@@ -2592,6 +2603,9 @@ test('after applying history, all four arrows navigate from the armed editor and
     leftEditHandoffUntil: Date.now() + 5000,
     clipboardArrowModifierHandoff: true,
     elSearchInput: { value: '첫환자' },
+    _editorExitKeyHeld: 'ArrowRight',
+    _editorExitKeyHeldUntil: Date.now() + 5000,
+    _imeExitHandoff: { key: 'ArrowRight', until: Date.now() + 5000 },
   });
 
   app.applyHistoryRow({ name: '첫환자', chartNo: '100', part: '어깨', _sourceDate: '2026-10-01' }, { focusAppliedRow: true });
@@ -2603,6 +2617,23 @@ test('after applying history, all four arrows navigate from the armed editor and
   assert.equal(app.clipboardArrowModifierHandoff, false);
   assert.deepEqual(JSON.parse(JSON.stringify(app.activeCell)), { rowIdx: 0, colKey: 'no' });
   assert.ok(activeInput?.classList.contains('is-armed'));
+
+  assert.equal(app._imeExitHandoff, null);
+  assert.equal(app._editorExitKeyHeld, null);
+  const destination = activeInput;
+  destination._listeners.keydown({
+    key: 'Enter', code: 'Enter', repeat: true, preventDefault() {}, stopPropagation() {},
+  });
+  assert.equal(activeInput, destination);
+  assert.ok(destination.classList.contains('is-armed'));
+  destination._listeners.keydown({
+    key: 'Unidentified', code: '', keyCode: 39, preventDefault() {}, stopPropagation() {},
+  });
+  assert.equal(app.activeCell.colKey, 'gender');
+  app.handleGlobalKeyDown({
+    key: 'Left', code: 'ArrowLeft', target: app.elSheetContainer, preventDefault() {}, stopPropagation() {},
+  });
+  assert.equal(app.activeCell.colKey, 'no');
 
   // Simulate Korean IME reporting Process/229 on ArrowRight, ArrowDown, ArrowLeft, ArrowUp in the armed editor
   for (const [code, expectedRow, expectedCol] of [
