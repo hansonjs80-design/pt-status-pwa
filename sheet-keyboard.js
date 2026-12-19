@@ -78,6 +78,37 @@ class PTSheetKeyboard {
     return true;
   }
 
+  selectVerticalContent(e) {
+    const key = ["Process", "Unidentified"].includes(e.key) ? e.code : e.key;
+    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey ||
+        !["ArrowUp", "ArrowDown"].includes(key)) return false;
+    const history = this.crossDateSelection;
+    if (history ? this.isCrossDateRowSelected : !this.activeCell) return false;
+    if (this.selectedCellSet) return false;
+    const keys = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote", "visitTime"];
+    const col = history ? history.startCol : keys.indexOf(this.activeCell.colKey);
+    const anchor = history ? history.startRow : this.activeCell.rowIdx;
+    const rows = history ? this.crossDateResults : this.getCurrentRows();
+    if (!keys[col] || !rows?.[anchor]) return false;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const step = key === "ArrowDown" ? 1 : -1;
+    let end = anchor;
+    // Use the stored value, not textContent (e.g. the gender dropdown arrow).
+    while (String(rows[end + step]?.[keys[col]] ?? "").trim()) end += step;
+    this.horizontalSelectionMode = null;
+    if (history) {
+      this.selectCrossDateCell(end, col, true);
+      this.elTableBody.querySelector(`[data-cross-idx="${end}"][data-cross-col-idx="${col}"]`)
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    } else {
+      this.extendCellSelection(end, col);
+      this.ensureCurrentCellVisible(this.elTableBody.querySelector(`[data-row="${end}"][data-col="${keys[col]}"]`));
+    }
+    return true;
+  }
+
   rememberHorizontalSelection() {
     const history = Boolean(this.crossDateSelection);
     const range = history ? this.crossDateSelection : this.selectedRange;
@@ -193,17 +224,25 @@ class PTSheetKeyboard {
       clearTimeout(this._pasteFallbackTimer);
       this._pasteFallbackTimer = null;
     }
-    const triggeredAt = Date.now();
+    // Ctrl/Cmd can still be down when the next arrow arrives, even before
+    // the browser delivers paste (or when only the fallback will fire).
+    this.clipboardArrowModifierHandoff = true;
+    this.pasteArrowModifierHandoffDate = this.currentDate;
+    const target = this.capturePasteTarget();
+    this._pendingClipboardRead = null;
+    this._pasteShortcutTarget = target;
     this._pasteFallbackTimer = setTimeout(() => {
+      if (this._pasteShortcutTarget !== target) return;
       this._pasteFallbackTimer = null;
-      if (this._recordsRestorePending || this.isBlockingModalOpen?.()) return;
-      if ((this._lastNativePasteAt || 0) >= triggeredAt) return;
+      this._pasteShortcutTarget = null;
+      if (this._recordsRestorePending || this.isBlockingModalOpen?.() || !this.isPasteTargetCurrent(target)) return;
       const active = typeof document !== "undefined" ? document.activeElement : null;
       if (active?.matches?.("input, textarea, [contenteditable='true']") &&
           !active.matches?.(".cell-input-element") &&
           !this.isInactiveTextControl?.(active)) return;
       if (active?.matches?.(".cell-input-element:not(.is-armed)") &&
           !this.isInactiveTextControl?.(active)) return;
+      if (this.crossDateSelection && !this.getHistoryNoteRange()) return;
       if (!this.crossDateSelection && !this.activeCell && !this.selectedRange &&
           this.selectedRowIdx === null && this.selectedColKey === null) return;
       void this.pasteSelection();
@@ -214,7 +253,7 @@ class PTSheetKeyboard {
     // Copy/Cut/Paste and the next arrow can overlap one held Ctrl/Cmd press. Until
     // that press ends, arrows move the clipboard destination one cell at a time.
     // A newly pressed modifier is deliberate and retains the normal shortcuts.
-    if (['Control','Meta'].includes(e.key)) {
+    if (['Control','Meta'].includes(e.key) && !e.repeat) {
       this.clipboardArrowModifierHandoff = false;
       this.pasteArrowModifierHandoffDate = null;
       return false;
@@ -224,7 +263,7 @@ class PTSheetKeyboard {
       this.clipboardSelection?.date === this.currentDate ||
       this.pasteArrowModifierHandoffDate === this.currentDate
     );
-    if (!this.clipboardArrowModifierHandoff || !hasClipboardHandoffScope || !(e.ctrlKey || e.metaKey) || e.altKey ||
+    if (e.shiftKey || !this.clipboardArrowModifierHandoff || !hasClipboardHandoffScope || !(e.ctrlKey || e.metaKey) || e.altKey ||
         !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(effectiveArrow)) return false;
     if (e.target !== this.elSheetContainer && !e.target?.closest?.('#sheetContainer')) return false;
     e.preventDefault(); e.stopPropagation();
@@ -409,13 +448,14 @@ class PTSheetKeyboard {
       return;
     }
 
+    if (this.selectVerticalContent(e)) return;
     if (this.adjustHorizontalSelection(e)) return;
     if (this.collapseSelectedRowToEdge(e)) return;
 
     const isCtrlOrMeta = e.ctrlKey || e.metaKey;
     const keyLower = e.key.toLowerCase();
 
-    if (isCtrlOrMeta && e.key === "ArrowDown") {
+    if (isCtrlOrMeta && !e.shiftKey && !e.altKey && e.key === "ArrowDown") {
       e.preventDefault(); this.jumpToLastRecord(); return;
     }
     if (isCtrlOrMeta && !e.shiftKey && !e.altKey && e.key === "ArrowUp") {

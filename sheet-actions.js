@@ -129,6 +129,8 @@ class PTSheetActions {
       clearTimeout(this._pasteFallbackTimer);
       this._pasteFallbackTimer = null;
     }
+    this._pasteShortcutTarget = null;
+    this._pendingClipboardRead = null;
     const editor = typeof document !== 'undefined' ? document.activeElement : null;
     if (editor?.matches?.('.cell-input-element')) {
       editor.blur();
@@ -251,42 +253,56 @@ class PTSheetActions {
     return { text, html };
   }
 
-  pasteSelection(suppliedText, suppliedHtml = "") {
+  capturePasteTarget() {
+    // Selection objects are replaced on navigation, including a move away
+    // and back to the same coordinates. Never resolve an old read against
+    // whichever cell happens to have focus when it finishes.
+    return {
+      date: this.currentDate, cell: this.activeCell, range: this.selectedRange,
+      history: this.crossDateSelection, cells: this.selectedCellSet,
+      row: this.selectedRowIdx, col: this.selectedColKey,
+      rows: this.dataStore?.[this.currentDate],
+    };
+  }
+
+  isPasteTargetCurrent(target) {
+    return target.date === this.currentDate && target.rows === this.dataStore?.[this.currentDate] &&
+      target.cell === this.activeCell && target.range === this.selectedRange &&
+      target.history === this.crossDateSelection && target.cells === this.selectedCellSet &&
+      target.row === this.selectedRowIdx && target.col === this.selectedColKey;
+  }
+
+  async pasteSelection(suppliedText, suppliedHtml = "") {
     if (this._pasteFallbackTimer) {
       clearTimeout(this._pasteFallbackTimer);
       this._pasteFallbackTimer = null;
     }
+    this._pasteShortcutTarget = null;
+    // A new native paste supersedes any outstanding fallback and must be
+    // applied synchronously before the next keyboard/pointer event.
+    this._pendingClipboardRead = null;
     if (this.getHistoryNoteRange()) return this.pasteHistoryNotes(suppliedText, suppliedHtml);
-    // When suppliedText is already available from the native paste event and no
-    // prior async paste is in flight, execute synchronously so rapid consecutive
-    // Ctrl+V / Arrow / Ctrl+V sequences never race or lose focus.
-    if (suppliedText !== undefined && !this._pasteQueueActive) {
-      try {
-        this.applyPastePayload(suppliedText, suppliedHtml);
-      } catch (err) {
-        return Promise.reject(err);
-      }
-      return Promise.resolve();
+    if (suppliedText !== undefined) {
+      this.clipboardArrowModifierHandoff = true;
+      this.pasteArrowModifierHandoffDate = this.currentDate;
+      this.applyPastePayload(suppliedText, suppliedHtml);
+      return;
     }
-    const previous = this._pasteQueue || Promise.resolve();
-    const run = previous.catch(() => {}).then(async () => {
-      this._pasteQueueActive = true;
-      try {
-        if (this.getHistoryNoteRange()) return await this.pasteHistoryNotes(suppliedText, suppliedHtml);
-        if (typeof document !== "undefined" &&
-            (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput)) {
-          document.activeElement?.blur?.();
-        }
-        const { text, html } = suppliedText !== undefined
-          ? { text: suppliedText, html: suppliedHtml }
-          : await this.readClipboardForPaste(suppliedText, suppliedHtml);
-        this.applyPastePayload(text, html);
-      } finally {
-        this._pasteQueueActive = false;
-      }
-    });
-    this._pasteQueue = run;
-    return run;
+    if (typeof document !== "undefined" &&
+        (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput)) {
+      document.activeElement?.blur?.();
+    }
+    const target = this.capturePasteTarget();
+    this._pendingClipboardRead = target;
+    try {
+      const { text, html } = await this.readClipboardForPaste(suppliedText, suppliedHtml);
+      if (this._pendingClipboardRead !== target || !this.isPasteTargetCurrent(target) ||
+          this._recordsRestorePending || this._recordRestoreError || this.isBlockingModalOpen?.() ||
+          (typeof document !== "undefined" && document.activeElement && this.isEditingCell())) return;
+      this.applyPastePayload(text, html);
+    } finally {
+      if (this._pendingClipboardRead === target) this._pendingClipboardRead = null;
+    }
   }
 
   applyPastePayload(text, html = "") {
@@ -315,7 +331,6 @@ class PTSheetActions {
       this.isSelectingRange = false;
       this._isRowDragging = false;
       this._sheetPointerDownAt = 0;
-      this.clipboardArrowModifierHandoff = false;
       const colKeys = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote", "visitTime"];
       const rows = this.getCurrentRows();
       // Capture after clipboard reads and row normalization, directly before mutation.
@@ -428,7 +443,7 @@ class PTSheetActions {
       // Pasting a history range is also an application to the current date.
       // Remember its actual destination so closing search restores No. there.
       if (sourceSelection?.kind === "history" || this.elSearchInput?.value?.trim()) {
-        this.lastHistoryAppliedTarget = { date: this.currentDate, row: rows[startRow], rowIdx: startRow };
+        this.lastHistoryAppliedTarget = { date: this.currentDate, row: rows[focusRow], rowIdx: focusRow };
       }
       // Include trailing entry rows before saving the undo snapshot. Adding
       // them during render would otherwise consume the first Undo action.
@@ -460,15 +475,11 @@ class PTSheetActions {
         }
         this.elSheetContainer?.focus?.({ preventScroll: true });
       }
-      // Keep modifier handoff active until the user releases Ctrl/Cmd from Ctrl+V
-      // so consecutive Ctrl+V -> Arrow / Click never jumps to the first/last record
-      // or merges back with the first pasted cell.
-      this.clipboardArrowModifierHandoff = true;
-      this.pasteArrowModifierHandoffDate = this.currentDate;
-
       if (typeof clearTimeout === "function") clearTimeout(this.historyCurrentScrollTimer);
       if (isHistoryActive) {
+        const pastedTarget = this.capturePasteTarget();
         const restoreScrollPositions = () => {
+          if (!this.isPasteTargetCurrent(pastedTarget)) return;
           if (sheetContainer) {
             sheetContainer.scrollTop = prevScrollTop;
             sheetContainer.scrollLeft = prevScrollLeft;
@@ -486,7 +497,7 @@ class PTSheetActions {
           });
         }
       } else {
-        const pastedCell = this.elTableBody?.querySelector(`[data-row="${startRow}"][data-col="${colKeys[startCol]}"]`);
+        const pastedCell = this.elTableBody?.querySelector(`[data-row="${focusRow}"][data-col="${colKeys[focusCol]}"]`);
         pastedCell?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       }
     } finally {

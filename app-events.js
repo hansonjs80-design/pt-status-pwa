@@ -545,8 +545,8 @@ class PTAppEvents {
       this.guardNextCellInput = false;
       this.presetLeftKeyHeld = false;
       this.leftEditHandoffUntil = 0;
-      this.clipboardArrowModifierHandoff = false;
       if (!(e.ctrlKey || e.metaKey) || !e.target?.closest?.(".excel-cell")) {
+        this.clipboardArrowModifierHandoff = false;
         this.pasteArrowModifierHandoffDate = null;
       }
       this.clearEditorNavigationHandoff?.();
@@ -569,7 +569,9 @@ class PTAppEvents {
 
     document.addEventListener("paste", event => {
       if (this._recordsRestorePending || document.documentElement?.classList?.contains?.("clinic-locked")) return;
-      this._lastNativePasteAt = Date.now();
+      const shortcutTarget = this._pasteShortcutTarget || this._pendingClipboardRead;
+      this._pasteShortcutTarget = null;
+      this._pendingClipboardRead = null;
       if (this._pasteFallbackTimer) {
         clearTimeout(this._pasteFallbackTimer);
         this._pasteFallbackTimer = null;
@@ -596,6 +598,10 @@ class PTAppEvents {
             this.queueSearchPromptAutocomplete?.();
           }
         }
+        return;
+      }
+      if (shortcutTarget && !this.isPasteTargetCurrent(shortcutTarget)) {
+        event.preventDefault();
         return;
       }
       if (this.crossDateSelection) {

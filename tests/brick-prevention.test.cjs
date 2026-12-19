@@ -3302,7 +3302,6 @@ test('consecutive copy/paste under Korean IME, dropped native paste, stalled cli
     // Attach document paste/copy/cut listeners via bindEvents subset
     doc.addEventListener('paste', event => {
       if (app._recordsRestorePending) return;
-      app._lastNativePasteAt = Date.now();
       if (app._pasteFallbackTimer) {
         clearTimeout(app._pasteFallbackTimer);
         app._pasteFallbackTimer = null;
@@ -3403,7 +3402,7 @@ test('consecutive copy/paste under Korean IME, dropped native paste, stalled cli
     }
     assert.equal(rows[8].part, '허리', 'dropped native paste recovers via fallback even when navigator.clipboard hangs');
     assert.equal(app._isPasting, false);
-    assert.equal(app._pasteQueueActive, false);
+    assert.equal(app._pendingClipboardRead, null);
 
     // 5. Empty clipboard paste restores focus to sheetContainer instead of document.body
     doc.activeElement = doc.body;

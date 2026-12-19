@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pt-status-pwa-v516';
+const CACHE_NAME = 'pt-status-pwa-v517';
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {

@@ -28,6 +28,7 @@ const server = http.createServer(async (req, res) => {
     await context.addInitScript(() => {
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});
       if (localStorage.getItem('PT_APP_DATA_STORAGE_V1') === null) localStorage.setItem('PT_APP_DATA_STORAGE_V1', '{}');
+      localStorage.setItem('PT_CLINIC_ACCESS_AUTH_V1', 'unlocked');
       localStorage.setItem('PT_SEARCH_PERIOD', '1year_plus');
       window.addEventListener('DOMContentLoaded', () => {
         PTApp.prototype.initSupabase = () => {};
@@ -39,6 +40,72 @@ const server = http.createServer(async (req, res) => {
     await page.goto(origin);
     await page.waitForFunction(() => window.ptApp && !ptApp._recordsRestorePending);
     await page.waitForTimeout(500);
+    const checks = await page.evaluate(async () => {
+      const app = window.ptApp;
+      const fields = {gender:'F', no:'7', chartNo:'101', name:'가상', part:'부위', prescription:'처방', extra:'추가', writer:'K', memo:'메모', specialNote:'기록'};
+      const failures = [];
+      let pastes = 0, ranges = 0;
+      const press = (key, options = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+        key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, bubbles:true, cancelable:true, ...options,
+      }));
+      const select = (row, col) => app.selectCell(row, col, app.elTableBody.querySelector(`[data-row="${row}"][data-col="${col}"]`));
+      const paste = text => {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}));
+      };
+      const at = (row, col) => {
+        const focused = app.elTableBody.querySelectorAll('.excel-cell.cell-focused');
+        return focused.length === 1 && focused[0].dataset.row === String(row) && focused[0].dataset.col === col &&
+          app.activeCell?.rowIdx === row && app.activeCell?.colKey === col;
+      };
+      for (const modifier of ['ctrlKey','metaKey']) for (const [col,value] of Object.entries(fields)) {
+        const mod = {[modifier]:true};
+        document.activeElement.blur();
+        const rows = app.getCurrentRows();
+        for (let r=0;r<12;r++) Object.assign(rows[r], {name:'',chartNo:'',[col]:''});
+        Object.assign(rows[2], {name:'가상',[col]:value});
+        app.renderTable();
+        select(2,col);
+        press('c',mod);
+        const destination = app.elTableBody.querySelector(`[data-row="4"][data-col="${col}"]`);
+        for (const type of ['mousedown','mouseup','click']) {
+          destination.dispatchEvent(new MouseEvent(type,{...mod,button:0,bubbles:true,cancelable:true}));
+        }
+        if (app.selectedCellSet || !at(4,col)) failures.push([modifier,col,'copy and click',app.activeCell]);
+        for (let r=4;r<=7;r++) {
+          press('v',mod);
+          paste(app.clipboardBuffer);
+          if (!at(r,col) || rows[r][col] !== value) failures.push([modifier,col,'paste',r,app.activeCell]);
+          pastes++;
+          press('ArrowDown',mod);
+          if (!at(r+1,col)) failures.push([modifier,col,'arrow',r,app.activeCell]);
+        }
+        // Press V again with a fresh modifier, then Down before clipboard delivery.
+        press(modifier === 'ctrlKey' ? 'Control' : 'Meta',mod);
+        press('v',mod);
+        press('ArrowDown',mod);
+        if (!at(9,col)) failures.push([modifier,col,'pending paste',app.activeCell]);
+        await new Promise(resolve=>setTimeout(resolve,70));
+        if (!at(9,col) || rows[9][col]) failures.push([modifier,col,'late fallback',app.activeCell]);
+        press('v',mod);
+        press('ArrowDown',mod);
+        paste(value);
+        if (!at(10,col) || rows[10][col]) failures.push([modifier,col,'late native paste',app.activeCell]);
+        for (const [key,anchor,first,last] of [['ArrowUp',6,4,6],['ArrowDown',5,5,7]]) {
+          select(anchor,col);
+          press(key,{...mod,shiftKey:true});
+          const range = app.selectedRange;
+          if (range.minRow !== first || range.maxRow !== last || range.minCol !== range.maxCol ||
+              app.elTableBody.querySelectorAll('.excel-cell.range-selected').length !== last-first+1)
+            failures.push([modifier,col,key,range]);
+          ranges++;
+        }
+      }
+      return {pastes,ranges,failures};
+    });
+    assert.deepEqual(checks.failures,[]);
+    console.log(JSON.stringify(checks));
     let checked = 0;
     for (const action of ['copy','cut']) for (const mode of ['selected','editing','composing','Control','Meta'])
     for (const [key,row,col] of [['ArrowUp',9,'memo'],['ArrowDown',11,'memo'],['ArrowLeft',10,'writer'],['ArrowRight',10,'specialNote']]) {

@@ -353,6 +353,31 @@ test('Ctrl/Cmd horizontal navigation reaches filled runs, gaps and table boundar
   assert.equal(app.crossDateSelection.endCol, 1);
 });
 
+test('Ctrl/Cmd+Shift vertical selection includes zero and stops at whitespace or the table edge', () => {
+  for (const history of [false, true]) for (const modifier of ['ctrlKey', 'metaKey']) {
+    const { app } = createApp();
+    const rows = ['밖', '  ', 0, '중간', '끝'].map(memo => ({ memo }));
+    app.elTableBody = { querySelector: () => null };
+    app.ensureCurrentCellVisible = () => {};
+    let end;
+    if (history) {
+      app.crossDateResults = rows;
+      app.crossDateSelection = { startRow: 3, startCol: 8 };
+      app.selectCrossDateCell = (row, col, extend) => { assert.equal(extend, true); end = [row, col]; };
+    } else {
+      app.activeCell = { rowIdx: 3, colKey: 'memo' };
+      app.getCurrentRows = () => rows;
+      app.extendCellSelection = (row, col) => { end = [row, col]; };
+    }
+    const event = { [modifier]: true, shiftKey: true, preventDefault() {}, stopPropagation() {} };
+    assert.ok(app.selectVerticalContent({ ...event, key: 'Process', code: 'ArrowUp' }));
+    assert.deepEqual(end, [2, 8]);
+    assert.ok(app.selectVerticalContent({ ...event, key: 'ArrowDown' }));
+    assert.deepEqual(end, [4, 8]);
+    assert.equal(app.selectVerticalContent({ ...event, key: 'ArrowDown', shiftKey: false }), false);
+  }
+});
+
 test('Ctrl/Cmd+Shift repeats expand and shrink one cell at a time in current and history tables', () => {
   for (const history of [false, true]) for (const modifier of ['ctrlKey', 'metaKey']) {
     const { app } = createApp();

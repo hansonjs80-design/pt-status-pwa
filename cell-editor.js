@@ -1245,7 +1245,7 @@ class PTCellEditor {
         if (input.classList.contains("is-armed")) this.schedulePasteFallback?.();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && (e.key === "ArrowDown" || e.code === "ArrowDown")) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "ArrowDown" || e.code === "ArrowDown")) {
         e.preventDefault(); e.stopPropagation(); input.blur(); this.jumpToLastRecord(); return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "ArrowUp" || e.code === "ArrowUp")) {

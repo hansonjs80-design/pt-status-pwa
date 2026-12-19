@@ -292,6 +292,40 @@ function createPasteApp(rows, colKey = 'no') {
   return instance;
 }
 
+test('a late clipboard read cannot paste into a changed selection or clear a cut source', async () => {
+  for (const change of ['cell', 'range', 'date', 'replacement']) {
+    const rows = [{ memo: '기존' }, { memo: '원본' }];
+    const app = createPasteApp(rows, 'memo');
+    app.dataStore = { [app.currentDate]: rows };
+    const cut = app.pendingCut = { date: app.currentDate, text: '원본', cells: [{ row: rows[1], key: 'memo', value: '원본' }] };
+    let finish;
+    app.readClipboardForPaste = () => new Promise(resolve => { finish = resolve; });
+    const paste = app.pasteSelection();
+    if (change === 'cell') app.activeCell = { rowIdx: 1, colKey: 'memo' };
+    if (change === 'range') app.selectedRange = { minRow: 0, maxRow: 1, minCol: 8, maxCol: 8 };
+    if (change === 'date') app.currentDate = '2026-10-05';
+    if (change === 'replacement') app.dataStore[app.currentDate] = [];
+    finish({ text: '원본', html: '' });
+    await paste;
+    assert.deepEqual(rows, [{ memo: '기존' }, { memo: '원본' }], change);
+    assert.equal(app.pendingCut, cut);
+    assert.equal(app._pendingClipboardRead, null);
+  }
+});
+
+test('a native paste runs immediately and supersedes an earlier async read', async () => {
+  const rows = [{}];
+  const app = createPasteApp(rows, 'gender');
+  let finish;
+  app.readClipboardForPaste = () => new Promise(resolve => { finish = resolve; });
+  const pending = app.pasteSelection();
+  const native = app.pasteSelection('F');
+  assert.equal(rows[0].gender, 'F');
+  finish({ text: 'M', html: '' });
+  await Promise.all([pending, native]);
+  assert.equal(rows[0].gender, 'F');
+});
+
 test('full-row clipboard paste replaces copied old visit times with one current timestamp for every named row', async () => {
   const rows = [{ name: '기존 이름', visitTime: '01시 00분 00초' }];
   const app = createPasteApp(rows);
