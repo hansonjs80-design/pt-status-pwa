@@ -473,9 +473,20 @@ class PTCloudSync {
     return operation.task;
   }
 
+  persistPendingSyncDates() {
+    try {
+      localStorage.setItem("PT_PENDING_DATES", JSON.stringify([...this.pendingSyncDates]));
+      return true;
+    } catch (_) {
+      this._pendingInputDatesSnapshot = null;
+      this.showSaveIndicator("동기화 대기 목록 저장 실패 · 기기 저장 공간을 확인해 주세요", true);
+      return false;
+    }
+  }
+
   scheduleSupabaseSync(date = this.currentDate, persistBaseline = true) {
     this.pendingSyncDates.add(date);
-    localStorage.setItem("PT_PENDING_DATES", JSON.stringify([...this.pendingSyncDates]));
+    this.persistPendingSyncDates();
     // Pending dates keep their merge baseline until every bulk edit is synced.
     const baselineDates = [...this.syncBaselines.keys()].filter(date => !this.pendingSyncDates.has(date)).sort();
     while (baselineDates.length > 14) {
@@ -589,22 +600,29 @@ class PTCloudSync {
     if (this.manualDateDeletions?.delete(date)) this.persistManualDateDeletions();
   }
 
-  async restoreProtectedCloudDate(date, record) {
+  async restoreProtectedCloudDate(date, record, client, snapshot) {
+    const canRestore = () => client === this.supabaseClient &&
+      snapshot === JSON.stringify(this.dataStore[date] || []) &&
+      !(date === this.currentDate && this.isCellInteractionActive());
+    if (!canRestore()) return;
     // Preserve the suspect local cache separately before adopting the intact server day.
     const backup = JSON.stringify({date, local: this.dataStore[date] || null,
       baseline: this.syncBaselines.get(date) || null, serverUpdatedAt: record.updated_at});
     const key = `quarantined:${date}:${Date.now()}`;
     await this.syncStateDisk(key, backup);
     if (await this.syncStateDisk(key) !== backup) throw new Error('로컬 기록 보존 검증 실패');
+    if (!canRestore()) return;
     this.dataStore[date] = JSON.parse(JSON.stringify(record.rows_data));
     this.invalidateAutocompleteHistory();
     this.invalidateManualDateDeletion(date);
     this.syncBaselines.set(date, JSON.parse(JSON.stringify(record.rows_data)));
+    if (date === this.currentDate) { this.renderTable(); this.updateSidebarStats(); }
+    const restored = JSON.stringify(this.dataStore[date]);
     await this.persistDataStore();
     await this.persistSyncBaselines();
+    if (client !== this.supabaseClient || restored !== JSON.stringify(this.dataStore[date])) return;
     this.pendingSyncDates.delete(date);
     localStorage.setItem('PT_PENDING_DATES', JSON.stringify([...this.pendingSyncDates]));
-    if (date === this.currentDate) { this.renderTable(); this.updateSidebarStats(); }
     this.showSaveIndicator(`${date} 클라우드 기록 복원 · 기존 로컬 상태 별도 보관`);
   }
 
@@ -626,9 +644,13 @@ class PTCloudSync {
         const { data, error: readError } = await this.runCloudQuery(client.from("pt_daily_records").select("rows_data, updated_at").eq("date", dateStr).maybeSingle());
         if (readError) throw readError;
         if (client !== this.supabaseClient) return;
+        if (data && !this.isValidRecordStore({ [dateStr]: data.rows_data })) {
+          this.showSaveIndicator("클라우드 기록 형식 오류 · 업로드 보류", true);
+          return;
+        }
         if (missingLocal) {
           if (data && Array.isArray(data.rows_data) && data.rows_data.some(row => String(row?.name || '').trim() || String(row?.chartNo || '').trim())) {
-            await this.restoreProtectedCloudDate(dateStr, data);
+            await this.restoreProtectedCloudDate(dateStr, data, client, snapshot);
           } else this.showSaveIndicator(`${dateStr} 로컬 기록 없음 · 업로드 보류`, true);
           return;
         }
@@ -642,7 +664,7 @@ class PTCloudSync {
           // Full-day removal must be deliberate; stale/partial caches cannot erase
           // a populated date. Keep both the retry state and server data intact.
           this.showSaveIndicator(`${dateStr} 전체 기록 삭제 감지 · 클라우드 기록 보존`, true);
-          await this.restoreProtectedCloudDate(dateStr, data);
+          await this.restoreProtectedCloudDate(dateStr, data, client, snapshot);
           return;
         }
         const record = { date: dateStr, rows_data: rows, total_count: this.getDailySummary(rows).total, updated_at: new Date(Math.max(Date.now(), (Date.parse(data?.updated_at) || 0) + 1)).toISOString() };
@@ -697,8 +719,7 @@ class PTCloudSync {
       throw new Error("다른 기기의 변경으로 재시도가 필요합니다");
     } catch (error) {
       this.pendingSyncDates.add(dateStr);
-      localStorage.setItem("PT_PENDING_DATES", JSON.stringify([...this.pendingSyncDates]));
-      this.showSaveIndicator("클라우드 동기화 재시도 중", true);
+      if (this.persistPendingSyncDates()) this.showSaveIndicator("클라우드 동기화 재시도 중", true);
       if (showNotice) alert("클라우드 업로드 실패: " + error.message);
     } finally {
       this.activePushes.delete(dateStr);
@@ -772,10 +793,12 @@ class PTCloudSync {
           return;
         }
 
-        if (this.supabaseClient !== client || this.pendingSyncDates.has(dateStr) ||
-            localAtRequest !== JSON.stringify(this.dataStore[dateStr] || []) ||
-            (dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell()))) {
-          if (dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell())) this.cloudPullDeferred = true;
+        if (!current()) {
+          if (dateStr === this.currentDate && this.isCellInteractionActive()) this.cloudPullDeferred = true;
+          return;
+        }
+        if (data && !this.isValidRecordStore({ [dateStr]: data.rows_data })) {
+          this.showSaveIndicator("클라우드 기록 형식 오류 · 기존 자료 유지", true);
           return;
         }
         if (!this.syncBaselines.has(dateStr) && this.getDailySummary(this.dataStore[dateStr] || []).total &&
@@ -785,40 +808,43 @@ class PTCloudSync {
           await this.pushToCloud(dateStr, showNotice);
           return;
         }
-        if (data && Array.isArray(data.rows_data)) {
-          // Avoid rewriting the entire multi-date baseline store when a
-          // notification or reconnect returns identical records.
-          if (JSON.stringify(this.syncBaselines.get(dateStr)) !== JSON.stringify(data.rows_data)) {
-            this.syncBaselines.set(dateStr, JSON.parse(JSON.stringify(data.rows_data)));
-            await this.persistSyncBaselines();
+        if (data) {
+          // The armed editor closes over its rows. Publish the baseline, rows and
+          // editor in one turn so typing during disk I/O always edits the live array.
+          const raw = JSON.stringify(data.rows_data);
+          const baselineChanged = JSON.stringify(this.syncBaselines.get(dateStr)) !== raw;
+          const incoming = JSON.parse(raw);
+          if (dateStr === this.currentDate) this.normalizeRowAllocation(incoming, dateStr);
+          const changed = localAtRequest !== JSON.stringify(incoming);
+          if (!changed && !baselineChanged) { rememberVersion(data); return; }
+          if (baselineChanged) this.syncBaselines.set(dateStr, data.rows_data);
+          if (changed) {
+            this.dataStore[dateStr] = incoming;
+            if (dateStr !== this.currentDate) this.invalidateAutocompleteHistory();
+            else this.getCurrentRows();
+            this.rebaseEditHistoryAfterSync(dateStr, JSON.parse(localAtRequest));
+            this.getEditHistory(dateStr);
+            this.updateHistoryButtons();
+            if (dateStr === this.currentDate) {
+              this.renderTable();
+              this.updateSidebarStats();
+            }
           }
+          const appliedSnapshot = JSON.stringify(this.dataStore[dateStr] || []);
+          try {
+            await Promise.all([
+              baselineChanged && this.persistSyncBaselines(),
+              changed && this.persistDataStore()
+            ]);
+          } catch (error) {
+            this.showSaveIndicator("수신 자료 기기 저장 실패 · 저장 공간을 확인해 주세요", true);
+            throw error;
+          }
+          // A newer edit or connection owns its own status and version.
           if (this.supabaseClient !== client || this.pendingSyncDates.has(dateStr) ||
-              localAtRequest !== JSON.stringify(this.dataStore[dateStr] || []) ||
-              (dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell()))) {
-            if (dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell())) this.cloudPullDeferred = true;
-            return;
-          }
-          const padded = data.rows_data.slice();
-          if (dateStr === this.currentDate) this.normalizeRowAllocation(padded, dateStr);
-          if (localAtRequest === JSON.stringify(padded)) { rememberVersion(data); return; }
-          const previousRows = JSON.stringify(this.dataStore[dateStr] || []);
-          this.dataStore[dateStr] = data.rows_data;
-          if (dateStr !== this.currentDate) this.invalidateAutocompleteHistory();
-          // Ensure the current default row count
-          this.getCurrentRows();
-          if (previousRows !== JSON.stringify(this.dataStore[dateStr])) this.rebaseEditHistoryAfterSync(dateStr, JSON.parse(previousRows));
-          this.getEditHistory(dateStr);
-          this.updateHistoryButtons();
-          const appliedSnapshot = JSON.stringify(this.dataStore[dateStr]);
-          await this.persistDataStore();
-          // Cache only the snapshot that was durably applied, never a newer
-          // local edit made while asynchronous persistence was running.
-          if (this.supabaseClient === client && !this.pendingSyncDates.has(dateStr) &&
-              JSON.stringify(this.dataStore[dateStr]) === appliedSnapshot) rememberVersion(data);
-          if (this.currentDate === dateStr) {
-            this.renderTable();
-            this.updateSidebarStats();
-          }
+              JSON.stringify(this.dataStore[dateStr] || []) !== appliedSnapshot) return;
+          rememberVersion(data);
+          if (!changed) return;
           this.showSaveIndicator("클라우드 데이터 수신됨");
           if (showNotice) alert(`${dateStr} 클라우드 최신 데이터를 성공적으로 불러왔습니다!`);
         } else {

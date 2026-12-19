@@ -101,6 +101,66 @@ const server = http.createServer(async (req, res) => {
         console.log(modifier, action, 'OK');
       }
     }
+    // Hold only the records write. Enter text after the response lands but before disk I/O finishes.
+    for (const col of ['no', 'name', 'memo']) {
+      await page.locator('.excel-cell[data-row="1"][data-col="' + col + '"]').click();
+      await page.evaluate(async () => {
+        const app = ptApp, date = app.currentDate;
+        const snapshot = structuredClone(app.getCurrentRows());
+        app.syncBaselines.set(date, snapshot);
+        app.pendingSyncDates.clear();
+        const remote = structuredClone(snapshot);
+        remote[0].memo += '가';
+        const query = { select() { return this; }, eq() { return this; }, maybeSingle() { return { data: { rows_data: remote } }; } };
+        app.supabaseClient = { from: () => query };
+        const persist = app.persistDataStore.bind(app);
+        const reached = new Promise(resolve => {
+          app.persistDataStore = () => new Promise(release => {
+            app.persistDataStore = persist;
+            window.finishWrite = release;
+            resolve();
+          });
+        });
+        window.readTask = app.pullFromCloud(date);
+        await Promise.race([reached, window.readTask.then(() => { throw Error('Cloud read skipped persistence'); })]);
+        window.inputBeforeWrite = document.activeElement;
+      });
+      const first = col === 'no' ? '41' : '가상';
+      const last = col === 'no' ? '2' : '입력';
+      await page.keyboard.insertText(first);
+      const result = await page.evaluate(async col => {
+        window.finishWrite();
+        await window.readTask;
+        ptApp.supabaseClient = null;
+        return { live: document.activeElement === window.inputBeforeWrite, text: ptApp.getCurrentRows()[1][col] };
+      }, col);
+      assert.deepEqual(result, { live: true, text: first }, col + ' during pending cloud write');
+      await page.keyboard.insertText(last);
+      if (col === 'memo') {
+        // Let the suggestion timer run. A list containing only the typed text
+        // must not swallow vertical movement.
+        await page.waitForFunction(value => ptApp.autocompleteState?.query === value, first + last);
+        assert.deepEqual(await page.evaluate(() => ptApp.autocompleteState.candidates.map(String)), [first + last]);
+      }
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await selection(), { rowIdx: 2, colKey: col });
+      assert.equal(await page.evaluate(col => ptApp.getCurrentRows()[1][col], col), first + last);
+      await page.keyboard.press('ArrowRight');
+      assert.notEqual((await selection()).colKey, col);
+      console.log('cloud write during input', col, 'OK');
+    }
+    await page.locator('.excel-cell[data-row="2"][data-col="memo"]').click();
+    await page.keyboard.insertText('가상입');
+    await page.waitForFunction(() => ptApp.autocompleteState?.candidates.length > 1);
+    const selected = await page.evaluate(() => ptApp.autocompleteState.selectedIndex);
+    await page.keyboard.press('ArrowDown');
+    assert.deepEqual(await selection(), { rowIdx: 2, colKey: 'memo' });
+    assert.notEqual(await page.evaluate(() => ptApp.autocompleteState.selectedIndex), selected);
+    await page.keyboard.insertText('새문구');
+    await page.waitForFunction(() => ptApp.autocompleteState?.typedOnly);
+    await page.keyboard.press('ArrowUp');
+    assert.deepEqual(await selection(), { rowIdx: 1, colKey: 'memo' });
+    console.log('memo suggestions and typed-only navigation OK');
     assert.deepEqual(errors, []);
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

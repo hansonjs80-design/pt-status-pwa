@@ -864,7 +864,8 @@ class PTApp {
         }
         const patientKeys = ['gender','chartNo','name','part','extra','memo','specialNote'];
         for (const entry of entries) {
-          if (/^\d{4}-\d{2}-\d{2}$/.test(entry.date) && Array.isArray(entry.rows_data)) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) {
+            if (!this.isValidRecordStore({ [entry.date]: entry.rows_data })) throw new Error("검색 기록 형식 오류");
             const savedVersion = this.searchHistoryVersions?.[entry.date];
             if ((Date.parse(savedVersion) || 0) > (Date.parse(entry.updated_at) || 0)) {
               // An upload completed while this history request was in flight.

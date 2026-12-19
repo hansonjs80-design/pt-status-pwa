@@ -233,6 +233,7 @@ class PTAutocomplete {
     input.dataset.autocompleteQuery = query;
     const typedValue = this.assembleHangul(query).trim();
     const showTypedValue = includeTypedValue && ["name", "part", "extra", "memo", "specialNote"].includes(colKey) && Boolean(typedValue);
+    const typedOnly = showTypedValue && !isPresetPicker && candidates.length === 0;
     // Matching ignores case, but choosing a candidate must retain its spelling:
     // the typed "mw" and the registered "MW" are different selectable values.
     if (showTypedValue) candidates = this.deduplicatePresetCandidates(colKey, [typedValue, ...candidates], query);
@@ -256,7 +257,7 @@ class PTAutocomplete {
       }
     }
     // Delayed IME/input events and cloud refreshes must not reset keyboard selection.
-    if (sameQuery && candidates?.length === previous.candidates.length &&
+    if (sameQuery && previous.typedOnly === typedOnly && candidates?.length === previous.candidates.length &&
         candidates.every((candidate, index) => this.getPresetCandidateIdentity(candidate) === this.getPresetCandidateIdentity(previous.candidates[index])) &&
         document.getElementById("cellAutocompleteMenu")) { this.updateInlineAutocompletePreview(); return; }
     const hasSelectedValue = sameQuery && previous.selectedIndex >= 0 && previous.selectedIndex < (previous.candidates?.length || 0);
@@ -379,6 +380,7 @@ class PTAutocomplete {
       candidates,
       query,
       selectedIndex,
+      typedOnly: typedOnly && candidates.length === 1,
       isPresetPicker: Boolean(isPresetPicker)
     };
     this.updateInlineAutocompletePreview();

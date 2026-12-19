@@ -795,3 +795,123 @@ test('realtime channel handles broadcast, postgres_changes, deferred cell edit p
 
   app.stopLiveSync();
 });
+
+test('a pull updates the editor and rows together before disk writes and never redraws over new typing', async () => {
+  for (const stage of ['persistSyncBaselines', 'persistDataStore']) {
+    const {app, db, date} = await versionPollFixture();
+    db.get(date).rows_data[0].memo = '원격';
+    let editorRows = app.dataStore[date], renders = 0, editing = false;
+    app.isEditingCell = () => editing;
+    app.renderTable = () => { renders++; editorRows = app.dataStore[date]; };
+    const save = app[stage].bind(app);
+    app[stage] = async () => {
+      app[stage] = save;
+      editing = true;
+      editorRows[0].part = '새 입력';
+      app.pendingSyncDates.add(date);
+      return save();
+    };
+    await app.pullFromCloud(date);
+    assert.equal(app.dataStore[date][0].part, '새 입력', stage);
+    assert.equal(app.dataStore[date][0].memo, '원격', stage);
+    assert.equal(renders, 1);
+    assert.equal(app.pendingSyncDates.has(date), true);
+    await app.pushToCloud(date);
+    assert.equal(db.get(date).rows_data[0].memo, '원격');
+    assert.equal(db.get(date).rows_data[0].part, '새 입력');
+  }
+});
+
+test('protected recovery abandons a stale response if typing starts before or during backup', async () => {
+  for (const stage of ['read', 'backup', 'persist']) {
+    const db = new Map(), {app, setReadHook} = createApp(db), date = app.currentDate;
+    const remote = [{name:'가상기록', memo:'서버 자료'}];
+    db.set(date, {date, rows_data:clone(remote), updated_at:null});
+    app.syncBaselines.set(date, clone(remote));
+    app.dataStore[date] = [{}];
+    app.pendingSyncDates.add(date);
+    let stored, editing = false, interrupted = false;
+    const interrupt = point => {
+      if (stage !== point || interrupted) return;
+      interrupted = editing = true;
+      app.dataStore[date][0].name = '가상입력';
+      app.pendingSyncDates.add(date);
+    };
+    app.isEditingCell = () => editing;
+    setReadHook(() => interrupt('read'));
+    app.syncStateDisk = async (key, value) => {
+      if (value !== undefined) stored = value;
+      interrupt('backup');
+      return stored;
+    };
+    app.persistDataStore = async () => interrupt('persist');
+    await app.pushToCloud(date);
+    assert.equal(interrupted, true);
+    assert.equal(app.dataStore[date][0].name, '가상입력', stage);
+    assert.equal(app.pendingSyncDates.has(date), true, stage);
+    assert.deepEqual(db.get(date).rows_data, remote);
+  }
+});
+
+test('malformed cloud rows cannot enter the sheet, its merge baseline or an outgoing update', async () => {
+  const {app,db,date} = await versionPollFixture();
+  const initial = clone(app.dataStore[date]);
+  const before = clone(app.syncBaselines.get(date));
+  const malformed = [{name:'가상'}, null];
+  db.get(date).rows_data = malformed;
+  await app.pullFromCloud(date);
+  assert.deepEqual(clone(app.dataStore[date]), initial);
+  assert.deepEqual(clone(app.syncBaselines.get(date)), before);
+  app.pendingSyncDates.add(date);
+  await app.pushToCloud(date);
+  assert.deepEqual(db.get(date).rows_data, malformed);
+  assert.equal(app.pendingSyncDates.has(date), true);
+});
+
+test('a storage error while marking a failed sync for retry does not reject the background task', async () => {
+  const {app, context, setReadHook, date} = await versionPollFixture();
+  app.pendingSyncDates.add(date);
+  context.localStorage.setItem = () => { throw Error('quota'); };
+  setReadHook(() => { throw Error('offline'); });
+  await app.pushToCloud(date);
+  assert.equal(app.pendingSyncDates.has(date), true);
+  assert.equal(app.activePushes.has(date), false);
+  app.supabaseClient = null;
+  app.scheduleSupabaseSync(date);
+  assert.equal(app.pendingSyncDates.has(date), true);
+});
+
+test('invalid search rows leave the last good search snapshot intact', async () => {
+  const {app, date} = await versionPollFixture();
+  app.searchHistoryClient = app.supabaseClient;
+  app.cloudSearchHistory = {[date]: [{name:'가상'}]};
+  app.readSearchHistoryPages = async () => [{date, rows_data:[null]}];
+  assert.equal(await app.loadSearchHistory(true), false);
+  assert.match(app.searchHistoryLoadError.message, /형식 오류/);
+  assert.equal(app.cloudSearchHistory[date][0].name, '가상');
+});
+
+test('a cloud response defers to an editor opened while the read is pending', async () => {
+  const {app, date, db, setReadHook} = await versionPollFixture();
+  const local = app.dataStore[date];
+  db.get(date).rows_data[0].memo = '서버';
+  let editing = false;
+  app.isEditingCell = () => editing;
+  setReadHook(() => { editing = true; });
+  await app.pullFromCloud(date);
+  assert.equal(app.dataStore[date], local);
+  assert.equal(app.cloudPullDeferred, true);
+});
+
+test('a failed disk write does not mark the incoming cloud version as saved', async () => {
+  const {app, date, db} = await versionPollFixture();
+  const saved = app.cloudRecordVersions.get(date);
+  db.get(date).rows_data[0].memo = '서버';
+  db.get(date).updated_at = '2026-11-07T00:01:00.000Z';
+  app.persistDataStore = async () => { throw Error('quota'); };
+  const warnings = [];
+  app.showSaveIndicator = (text, error) => { if (error) warnings.push(text); };
+  await app.pullFromCloud(date);
+  assert.equal(app.cloudRecordVersions.get(date), saved);
+  assert.match(warnings.join(' '), /기기 저장 실패/);
+});

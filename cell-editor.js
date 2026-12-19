@@ -1152,8 +1152,14 @@ class PTCellEditor {
       if (!input.classList.contains("is-armed") && this.isAutocompleteOpen() &&
           !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
           (e.key === "ArrowDown" || e.code === "ArrowDown" || e.key === "ArrowUp" || e.code === "ArrowUp")) {
-        navigateAutocompleteByArrow(e, (e.key === "ArrowDown" || e.code === "ArrowDown") ? 1 : -1);
-        return;
+        // The delayed menu can contain only the text just typed. In that case
+        // let normal cell navigation handle the key, just as before it opened.
+        if (this.autocompleteState?.input === input && this.autocompleteState.typedOnly) {
+          this.closeAutocompleteMenu();
+        } else {
+          navigateAutocompleteByArrow(e, (e.key === "ArrowDown" || e.code === "ArrowDown") ? 1 : -1);
+          return;
+        }
       }
       if (colKey === "writer" && !input.classList.contains("is-armed") &&
           (e.key === "ArrowRight" || e.code === "ArrowRight") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
