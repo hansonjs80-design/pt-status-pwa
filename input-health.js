@@ -68,6 +68,7 @@ class PTInputHealth {
       this.entries.push(entry);
       if (this.entries.length > PTInputHealth.limit) this.entries.shift();
       this.persist();
+      this.remote?.enqueue(entry);
     } catch (_) { /* Diagnostics must never interfere with input. */ }
   }
 
@@ -131,6 +132,10 @@ class PTInputHealth {
   start() {
     if (this.started) return;
     this.started = true;
+    if (typeof PTRemoteDiagnostics !== 'undefined') {
+      this.remote = new PTRemoteDiagnostics();
+      this.remote.start();
+    }
     // Armed inputs remove themselves on blur, before focusout can bubble.
     document.addEventListener('blur', event => {
       if (!event.relatedTarget && (event.target === this.app.elSearchPromptInput ||
@@ -154,6 +159,7 @@ class PTInputHealth {
   }
 
   bind(panel) {
+    this.remote?.bind(panel);
     const area = panel.querySelector('[data-input-report]');
     const message = panel.querySelector('[data-input-message]');
     const refresh = () => {

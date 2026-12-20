@@ -37,5 +37,6 @@ module.exports = [
   'history-table.js',
   'app-updates.js',
   'input-health.js',
+  'input-remote.js',
   'app.js'
 ].map(file => readFileSync(resolve(__dirname, '../..', file), 'utf8')).join('\n');

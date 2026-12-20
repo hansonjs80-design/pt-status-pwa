@@ -299,13 +299,23 @@ class PTDeviceRecovery {
         <textarea data-recovery-diagnostics aria-label="기기 설정 진단 정보" readonly rows="8"></textarea>
       </details>
       <details class="settings-card" data-input-details><summary>입력 진단</summary>
-        <p>최근 오류와 응답 지연을 이 탭에 최대 30건 보관합니다. 환자 정보와 입력 내용은 기록하지 않으며 서버에 전송하지 않습니다.</p>
+        <p>최근 오류와 응답 지연을 이 탭에 최대 30건 보관합니다. 환자 정보와 입력 내용은 수집하지 않습니다. 전송 키를 등록한 PC만 오류 상태를 공유합니다.</p>
         <button type="button" data-input-recover>선택한 셀 입력 복구</button>
         <button type="button" data-input-refresh>기록 확인</button>
         <button type="button" data-input-copy>기록 복사</button>
-        <button type="button" data-input-clear>기록 삭제</button>
+        <button type="button" data-input-clear>탭 기록 삭제</button>
         <p data-input-message role="status"></p>
         <textarea data-input-report aria-label="입력 진단 기록" readonly rows="6"></textarea>
+        <details data-diag-box><summary>다른 PC 진단 · 전송 설정</summary>
+          <p>PC별 전송 키는 이 브라우저에 저장됩니다. 관리자 조회 키는 조회할 때마다 입력하세요. 연결이 끊기면 종류별 최신 1건만 대기합니다.</p>
+          <input type="password" autocomplete="off" aria-label="진단 전용 키" placeholder="전송 키 또는 관리자 조회 키" data-diag-key>
+          <button type="button" data-diag-save>전송 키 등록</button>
+          <button type="button" data-diag-stop>전송 중지 및 대기 기록 삭제</button>
+          <button type="button" data-diag-read>전체 PC 조회</button>
+          <button type="button" data-diag-more disabled>이전 50건</button>
+          <p data-diag-status role="status"></p>
+          <textarea readonly rows="7" aria-label="다른 PC 진단 내역" data-diag-report></textarea>
+        </details>
       </details>`;
     this.app.inputHealth?.bind(panel);
     const run = action => async event => {

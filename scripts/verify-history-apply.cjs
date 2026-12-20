@@ -202,7 +202,7 @@ const server = http.createServer(async (req, res) => {
     });
     const details = page.locator('[data-input-details]');
     assert.equal(await details.evaluate(el => el.open), false);
-    await details.locator('summary').click();
+    await details.locator(':scope > summary').click();
     assert.match(await page.locator('[data-input-report]').inputValue(), /셀 포커스 복구/);
     await page.locator('[data-input-recover]').click();
     assert.equal(await armed(), true);
@@ -219,7 +219,7 @@ const server = http.createServer(async (req, res) => {
     await page.reload();
     await page.waitForFunction(() => window.ptApp?.inputHealth && !ptApp._recordsRestorePending);
     await page.evaluate(() => window.ptLocalTools.open('recovery'));
-    await details.locator('summary').click();
+    await details.locator(':scope > summary').click();
     assert.match(await page.locator('[data-input-report]').inputValue(), /화면 오류/);
     await page.locator('[data-input-clear]').click();
     assert.equal(await page.evaluate(() => sessionStorage.getItem(PTInputHealth.key)), null);
