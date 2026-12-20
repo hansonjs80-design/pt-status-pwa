@@ -1,6 +1,7 @@
 // Numeric wire format v1. Preserve order across releases. No row, text, URL or stack.
 class PTRemoteDiagnostics {
   static key = 'PT_DIAG_SENDER_V1';
+  static readerKey = 'PT_DIAG_READER_V1';
   static kinds = ['error','rejection','slow','search','lost','manual','storage'];
   static focus = ['sheet','armed','editing','search','body','other'];
   static sources = ['cell-editor','app','sheet-keyboard','patient-search-dialog','cloud-sync','app-events','table-view','autocomplete','input-health'];
@@ -96,6 +97,20 @@ class PTRemoteDiagnostics {
     const get=k=>panel.querySelector('[data-diag-'+k+']');
     const key=get('key'), msg=get('status'), report=get('report');
     if (!key) return;
+    const remember=get('remember'), forget=get('forget');
+    const savedReader=()=>{
+      try {
+        const value=localStorage.getItem(PTRemoteDiagnostics.readerKey);
+        return PTRemoteDiagnostics.valid(value) ? value : '';
+      } catch { return ''; }
+    };
+    const refreshReader=()=>{
+      const saved=!!savedReader();
+      remember.checked=saved;
+      forget.hidden=!saved;
+      get('state').textContent=saved ? '관리자 조회 키 저장됨' : '';
+    };
+    refreshReader();
     const status=()=>{msg.textContent=this.config() ? '전송 키 저장됨 · 대기 '+this.pending().length+'건' : '이 기기에서 전송 꺼짐';};
     status();
     const take=()=>{const token=key.value.trim();key.value='';return token;};
@@ -124,7 +139,9 @@ class PTRemoteDiagnostics {
       status();
     };
     const load=async more=>{
-      const token=take();
+      const typed=take(), previous=savedReader();
+      const token=typed || previous;
+      const save=typed && remember.checked;
       if (!PTRemoteDiagnostics.valid(token)) {msg.textContent='관리자 조회 키를 입력하세요.';return;}
       const dialog=panel.closest('dialog');
       const generation=++request;
@@ -134,16 +151,31 @@ class PTRemoteDiagnostics {
       try {
         const data=await this.rpc('read',{token,before_id:more ? cursor : null});
         if (generation!==request || !dialog?.open || !key.isConnected) return;
+        if (!Array.isArray(data)) throw new Error('응답 형식을 확인하세요.');
         report.value=data.map(e=>PTRemoteDiagnostics.format(e)).join('\n') || '조회된 기록이 없습니다.';
         cursor=data.length===50 ? data.at(-1).id : null;
         msg.textContent='최근 30일 · 수신 순서 · '+data.length+'건';
+        if (save && remember.checked && savedReader()===previous) {
+          try {
+            localStorage.setItem(PTRemoteDiagnostics.readerKey,token);
+            refreshReader();
+          } catch { msg.textContent+=' · 관리자 키 저장 실패'; }
+        }
       } catch (err) { if (generation===request) msg.textContent='조회 실패 · '+err.message; }
-      finally {get('read').disabled=false; get('more').disabled=!cursor;}
+      finally {if (generation===request) {get('read').disabled=false; get('more').disabled=!cursor;}}
     };
     let request=0;
     get('read').onclick=()=>load(false);
     get('more').onclick=()=>load(true);
-    const reset=()=>{ request++;cursor=null;key.value=report.value='';get('more').disabled=true;status(); };
+    const reset=()=>{ request++;cursor=null;key.value=report.value='';get('more').disabled=true;get('read').disabled=false;refreshReader();status(); };
+    forget.onclick=()=>{
+      try {
+        localStorage.removeItem(PTRemoteDiagnostics.readerKey);
+        reset();
+        msg.textContent='이 브라우저의 관리자 조회 키를 삭제했습니다.';
+      } catch { refreshReader();msg.textContent='관리자 키를 삭제하지 못했습니다.'; }
+    };
+    remember.onchange=()=>{ if (!remember.checked && savedReader()) forget.onclick(); };
     panel.closest('dialog')?.addEventListener('close',reset,{once:true});
     get('box').ontoggle=()=>{if (!get('box').open) reset();else status();};
   }

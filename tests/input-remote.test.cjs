@@ -50,3 +50,36 @@ test('offline retry keeps numeric fields only, with one pending slot per categor
   assert.equal(d.pending().length,0);
   assert.equal(JSON.parse(store.get(k)).info,undefined);
 });
+
+test('reader key requires opt-in and successful lookup, and deletion cancels delayed saves',async()=>{
+  const {d,store,enable}=setup();
+  enable();
+  const items={}, get=name=>items[name]??={value:'',isConnected:true,open:true,closest:()=>dialog};
+  const dialog={open:true,addEventListener(){}};
+  const panel={querySelector:s=>get(s.slice(11,-1)),closest:()=>dialog};
+  const key='b'.repeat(64);
+  d.bind(panel);
+  const lookup=async(value='')=>{get('key').value=value;await get('read').onclick();};
+  d.rpc=async()=>[];
+  await lookup(key);
+  assert.equal(store.size,1);
+  get('remember').checked=true;
+  d.rpc=async()=>{throw Error('denied');};
+  await lookup(key);
+  assert.equal(store.size,1);
+  d.rpc=async()=>[];
+  await lookup(key);
+  assert.equal(store.get(d.constructor.readerKey),key);
+  d.bind(panel);
+  assert.equal(get('key').value,'');
+  let used;
+  d.rpc=async(_,body)=>{used=body.token;return [];};
+  await lookup();
+  assert.equal(used,key);
+  const late=lookup(key);
+  get('forget').onclick();
+  await late;
+  assert.equal(store.size,1);
+  assert.equal(d.config(),'a'.repeat(64));
+  assert.equal(get('report').value,'');
+});

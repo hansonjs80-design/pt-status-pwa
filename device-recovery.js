@@ -307,10 +307,14 @@ class PTDeviceRecovery {
         <p data-input-message role="status"></p>
         <textarea data-input-report aria-label="입력 진단 기록" readonly rows="6"></textarea>
         <details data-diag-box><summary>다른 PC 진단 · 전송 설정</summary>
-          <p>PC별 전송 키는 이 브라우저에 저장됩니다. 관리자 조회 키는 조회할 때마다 입력하세요. 연결이 끊기면 종류별 최신 1건만 대기합니다.</p>
+          <p>PC별 전송 키는 이 브라우저에 저장됩니다. 연결이 끊기면 종류별 최신 1건만 대기합니다.</p>
           <input type="password" autocomplete="off" aria-label="진단 전용 키" placeholder="전송 키 또는 관리자 조회 키" data-diag-key>
           <button type="button" data-diag-save>전송 키 등록</button>
           <button type="button" data-diag-stop>전송 중지 및 대기 기록 삭제</button>
+          <p><label><input type="checkbox" data-diag-remember> 이 컴퓨터에 관리자 조회 키 저장</label></p>
+          <p>전체 PC 조회에 성공하면 저장됩니다. 같은 브라우저 프로필을 쓰는 사람도 조회할 수 있으므로 공용 PC에서는 저장하지 마세요.</p>
+          <span data-diag-state></span>
+          <button type="button" data-diag-forget hidden>저장된 관리자 키 삭제</button>
           <button type="button" data-diag-read>전체 PC 조회</button>
           <button type="button" data-diag-more disabled>이전 50건</button>
           <p data-diag-status role="status"></p>
