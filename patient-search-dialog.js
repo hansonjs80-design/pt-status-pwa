@@ -465,6 +465,8 @@ class PTPatientSearchDialog {
     // Windows IME can replay F without marking it as a repeat after the editor
     // has gone. The same physical shortcut must not reopen the prompt.
     if (this.isDirectHistorySearchKeyBlocked()) return;
+    // The picker listens on document in capture mode, even behind a dialog.
+    if (this.genderPickerState) this.closeGenderDropdown();
     this._searchNotFoundCleanup?.();
     this._searchNotFoundCleanup = null;
     if (this.elSearchNotFoundModal) this.elSearchNotFoundModal.style.display = "none";
@@ -1028,32 +1030,36 @@ class PTPatientSearchDialog {
     this.closeSearchPromptModal({ restoreFocus: false });
     const requestId = this.patientHistorySearchRequestId = (this.patientHistorySearchRequestId || 0) + 1;
     const date = this.currentDate;
-    let result;
     try {
       const lookup = this.preparePatientHistorySearch(query, targetRowIdx);
-      result = lookup?.then ? await lookup : lookup;
-    } catch (_) {
-      if (requestId === this.patientHistorySearchRequestId && date === this.currentDate) {
-        this.showSaveIndicator("검색을 완료하지 못했습니다. 다시 검색해 주세요.", true);
-        if (!this.isSearchDialogOpen?.()) this.restoreSheetFocusAfterModal?.(this.elSearchPromptModal);
-      }
-      return false;
-    }
-    if (requestId !== this.patientHistorySearchRequestId || date !== this.currentDate) return false;
-    const { searchStore, exists } = result;
-    // A repeated IME shortcut can open a prompt while cloud history is loading.
-    if (this.elSearchPromptModal?.style.display === "flex") this.closeSearchPromptModal({ restoreFocus: false });
-    if (!exists) {
-      if (this.supabaseClient && this.searchHistoryLoadError) {
-        this.showSaveIndicator("검색 기록을 불러오지 못했습니다. 연결을 확인한 뒤 다시 검색해 주세요.", true);
-        if (!this.isSearchDialogOpen?.()) this.restoreSheetFocusAfterModal?.(this.elSearchPromptModal);
+      const result = lookup?.then ? await lookup : lookup;
+      if (requestId !== this.patientHistorySearchRequestId || date !== this.currentDate) return false;
+      const { searchStore, exists } = result;
+      // A repeated IME shortcut can open a prompt while cloud history is loading.
+      if (this.elSearchPromptModal?.style.display === "flex") this.closeSearchPromptModal({ restoreFocus: false });
+      if (!exists) {
+        if (this.supabaseClient && this.searchHistoryLoadError) {
+          this.showSaveIndicator("검색 기록을 불러오지 못했습니다. 연결을 확인한 뒤 다시 검색해 주세요.", true);
+          if (!this.isSearchDialogOpen?.()) this.restoreSheetFocusAfterModal?.(this.elSearchPromptModal);
+          return false;
+        }
+        this.showSearchNotFoundModal("일치하는 환자 내역이 없습니다.", { query, targetRowIdx });
         return false;
       }
-      this.showSearchNotFoundModal("일치하는 환자 내역이 없습니다.", { query, targetRowIdx });
+      this.searchAllDates(query, targetRowIdx, { searchStore });
+      return true;
+    } catch (_) {
+      if (requestId === this.patientHistorySearchRequestId && date === this.currentDate) this.handleHistorySearchFailure();
       return false;
     }
-    this.searchAllDates(query, targetRowIdx, { searchStore });
-    return true;
+  }
+
+  handleHistorySearchFailure() {
+    this.inputHealth?.record('search');
+    this.showSaveIndicator("검색을 완료하지 못했습니다. 다시 검색해 주세요.", true);
+    if (!this.isSearchDialogOpen?.() && !this.isBlockingModalOpen?.() && !this.isEditingCell?.()) {
+      this.restoreSheetFocusAfterModal?.(this.elSearchPromptModal);
+    }
   }
 
   async submitSearchPrompt() {
@@ -1095,6 +1101,7 @@ class PTPatientSearchDialog {
     if (submitButtonWasFocused && this.elSearchPromptModal?.style?.display === "flex") {
       this.elSearchPromptInput.focus?.({ preventScroll: true });
     }
+    let closedForResults = false;
     this.elSearchPromptInput.setAttribute?.("aria-busy", "true");
     try {
       const lookup = this.preparePatientHistorySearch(q, targetIdx, cancelled);
@@ -1116,16 +1123,18 @@ class PTPatientSearchDialog {
           return;
         }
         this.closeSearchPromptModal({ restoreFocus: false });
+        closedForResults = true;
         this.showSearchNotFoundModal("일치하는 환자 내역이 없습니다.", { query: q, targetRowIdx: targetIdx });
         return;
       }
       this.closeSearchPromptModal({ restoreFocus: false });
+      closedForResults = true;
       const targetRow = this.getCurrentRows()[targetIdx];
       const field = searchByChart ? "chartNo" : "name";
       const focusCurrentTarget = String(targetRow?.[field] ?? "").trim().toLowerCase() === normalized;
       this.searchAllDates(q, targetIdx, { focusCurrentTarget, searchStore });
     } catch (error) {
-      if (!this.searchPromptSubmission || this.searchPromptSubmission === submission) this.showSaveIndicator("검색을 완료하지 못했습니다. 다시 검색해 주세요.", true);
+      if (this.searchPromptSubmission === submission || closedForResults) this.handleHistorySearchFailure();
     } finally {
       if (this.searchPromptSubmission === submission) {
         this.cancelSearchPromptSubmission();

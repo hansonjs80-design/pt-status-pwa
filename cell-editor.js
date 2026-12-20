@@ -508,6 +508,13 @@ class PTCellEditor {
       if (!this.isCellAutocompleteEnabled(colKey) || ["gender", "writer", "no"].includes(colKey)) return;
       if (input.dataset?.presetPickerMode === "true" || this.autocompleteState?.isPresetPicker) return;
       clearTimeout(_acDebounceTimer);
+      // An immediate Enter, Tab or search shortcut can confirm the previous
+      // candidate before the delayed refresh sees the deletion.
+      if (!this.getCellEditorValue(input).trim()) {
+        _acDebounceTimer = null;
+        if (this.autocompleteState?.input === input) this.closeAutocompleteMenu();
+        return;
+      }
       _acDebounceTimer = setTimeout(() => {
         _acDebounceTimer = null;
         if (isCommitted || !input.isConnected || document.activeElement !== input) return;

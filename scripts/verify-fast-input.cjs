@@ -27,6 +27,7 @@ const server = http.createServer(async (req, res) => {
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await context.addInitScript(() => {
       if (localStorage.getItem('PT_APP_DATA_STORAGE_V1') === null) localStorage.setItem('PT_APP_DATA_STORAGE_V1', '{}');
+      localStorage.setItem('PT_CLINIC_ACCESS_AUTH_V1', 'unlocked');
       localStorage.setItem('PT_SEARCH_PERIOD', '1year_plus');
       window.addEventListener('DOMContentLoaded', () => {
         PTApp.prototype.initSupabase = () => {};
@@ -205,6 +206,19 @@ const server = http.createServer(async (req, res) => {
     await page.waitForFunction(() => ptApp.elSearchPromptModal.style.display === 'none' && ptApp.crossDateResults?.length);
     assert.equal(await page.evaluate(() => ptApp.elSearchInput.value), '김가상');
     assert.ok(await page.evaluate(() => ptApp.crossDateResults.every(row => row.name === '김가상')));
+    // Reopen through the actual shortcut immediately after submitting, before
+    // the result view has had a chance to finish its scheduled focus work.
+    for (const shortcut of ['Control+f', 'Meta+f']) {
+      await page.keyboard.press(shortcut);
+      await page.keyboard.type('chltntj', {delay:0});
+      assert.equal(await page.locator('#searchPromptInput').inputValue(), '최수서');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press(shortcut);
+      await page.keyboard.type('rlarktkd', {delay:0});
+      assert.equal(await page.evaluate(()=>document.activeElement === ptApp.elSearchPromptInput), true);
+      assert.equal(await page.locator('#searchPromptInput').inputValue(), '김가상');
+      await page.keyboard.press('Enter');
+    }
     await page.evaluate(()=>ptApp.openSearchPromptModal(0,''));
     await page.keyboard.type('rlarktkd',{delay:0});
     await page.keyboard.press('Enter');

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pt-status-pwa-v520';
+const CACHE_NAME = 'pt-status-pwa-v521';
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
@@ -49,6 +49,7 @@ const ASSETS_TO_CACHE = [
   './app-updates.js',
   './clinic-auth.js',
   './app.js',
+  './input-health.js',
   './local-tools.js',
   './manifest.json',
   './manifest.json?v=446',

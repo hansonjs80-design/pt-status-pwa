@@ -2908,3 +2908,24 @@ test('closeSearchNotFoundModal recovers sheet focus and fallback selection even 
 });
 
 
+
+test('failed results rendering releases both direct and prompt searches and restores sheet input', async () => {
+  for (const direct of [true, false]) {
+    const {app}=createSearchPrompt();
+    let restored=0, reports=0;
+    app.inputHealth={record:reason=>{ if(reason==='search') reports++; }};
+    app.restoreSheetFocusAfterModal=()=>{ restored++; };
+    app.preparePatientHistorySearch=()=>({searchStore:{},exists:true});
+    app.searchAllDates=()=>{throw Error('synthetic renderer');};
+    if (direct) assert.equal(await app.searchPatientHistory('가상',0),false);
+    else {
+      app.openSearchPromptModal(0,'가상');
+      await app.submitSearchPrompt();
+    }
+    assert.equal(restored,1);
+    assert.equal(reports,1);
+    assert.equal(app.searchPromptSubmitting,false);
+    app.searchAllDates=()=>{};
+    assert.equal(await app.searchPatientHistory('가상',0),true);
+  }
+});

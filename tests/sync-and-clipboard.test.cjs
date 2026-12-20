@@ -915,3 +915,71 @@ test('a failed disk write does not mark the incoming cloud version as saved', as
   assert.equal(app.cloudRecordVersions.get(date), saved);
   assert.match(warnings.join(' '), /기기 저장 실패/);
 });
+
+test('stopped live sync cannot apply an older read even when reconnecting to the same client', async () => {
+  const {app,date,db,setReadHook} = await versionPollFixture();
+  const local = app.dataStore[date];
+  const saved = app.cloudRecordVersions.get(date);
+  db.get(date).rows_data[0].memo = '이전 연결';
+  let release, started;
+  const ready = new Promise(resolve => { started = resolve; });
+  setReadHook(() => new Promise(resolve => { release = resolve; started(); }));
+  const read = app.pullFromCloud(date);
+  await ready;
+  app.stopLiveSync();
+  release();
+  await read;
+  assert.equal(app.dataStore[date] === local, true);
+  assert.equal(app.cloudRecordVersions.get(date) === saved, true);
+  assert.equal(app.recordPullOperations.size, 0);
+  db.get(date).rows_data[0].memo = '새 연결';
+  setReadHook(()=>{});
+  await app.pullFromCloud(date);
+  assert.equal(app.dataStore[date][0].memo, '새 연결');
+});
+
+test('cloud refresh waits while a settings dialog owns keyboard input', async () => {
+  const {app,date,db,context} = await versionPollFixture();
+  db.get(date).rows_data[0].memo = '수신';
+  let open = true;
+  context.document.querySelector = s => s === 'dialog[open]' && open ? {tagName:'DIALOG',open:true} : null;
+  await app.pullFromCloud(date);
+  assert.equal(app.dataStore[date][0].memo, '');
+  open=false;
+  await app.pullFromCloud(date);
+  assert.equal(app.dataStore[date][0].memo, '수신');
+});
+
+test('retired channel events and reads waiting on storage cannot enter a new session', async () => {
+  const {app,context,reads,date} = await versionPollFixture();
+  const handlers = [], timers = new Set();
+  context.setInterval = callback => { timers.add(callback); return callback; };
+  context.clearInterval = callback => timers.delete(callback);
+  app.setupNetworkSyncListeners = app.syncSharedColumnFormatting = app.syncSharedPresets = app.syncStaffCountSettings = () => {};
+  app.supabaseClient.channel = () => ({
+    on(type, filter, callback) { handlers.push(callback); return this; },
+    subscribe() {}
+  });
+  app.supabaseClient.removeChannel = () => {};
+  const changes = [];
+  app.handleRealtimeCloudChange = day => changes.push(day);
+  let release;
+  app._recordWrite = new Promise(resolve => { release = resolve; });
+  const previous = reads.length;
+  app.startLiveSync();
+  for (let i = 0; i < 100; i++) {
+    const [broadcast, postgres] = handlers.splice(0);
+    app.startLiveSync();
+    broadcast({payload:{date}});
+    postgres({new:{date}});
+    assert.equal(timers.size, 3);
+  }
+  handlers[0]({payload:{date}});
+  handlers[1]({new:{date}});
+  app.stopLiveSync();
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(timers.size, 0);
+  assert.equal(reads.length, previous);
+  assert.equal(changes.length, 2);
+});

@@ -281,6 +281,7 @@ class PTApp {
       this.updateSidebarStats();
       this.scheduleSupabaseSync(date);
     }).catch(e => {
+      this.inputHealth?.record("storage");
       console.error("Save error", e);
       this.showSaveIndicator("저장 실패", true);
     });
@@ -347,7 +348,8 @@ class PTApp {
       this._sheetPointerDownAt &&
       Date.now() - this._sheetPointerDownAt < 1500
     );
-    return pointerSelecting || Boolean(this.genderPickerState) || this.isEditingCell() || this.isSearchDialogOpen();
+    return pointerSelecting || Boolean(this.genderPickerState) || this.isEditingCell() || this.isSearchDialogOpen() ||
+      (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')?.open === true);
   }
 
   isEditingCell() {
@@ -1248,4 +1250,6 @@ for (const feature of [PTAppUpdates, PTPresetCandidates, PTLocalRecordStore, PTH
 // Instantiate on DOMContentLoaded
 window.addEventListener("DOMContentLoaded", () => {
   window.ptApp = new PTApp();
+  window.ptApp.inputHealth = new PTInputHealth(window.ptApp);
+  window.ptApp.inputHealth.start();
 });

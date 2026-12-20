@@ -176,6 +176,7 @@ class PTCloudSync {
     this.liveChannel = null;
     this.syncTimers?.clear();
     this.activePulls?.clear();
+    this.recordPullOperations?.clear();
   }
 
   ensureLiveChannelHealthy() {
@@ -259,9 +260,10 @@ class PTCloudSync {
     const session = this.liveSyncSession = {};
     this.liveChannel = client.channel("pt-live-updates-v1")
       .on("broadcast", { event: "changed" }, ({ payload }) => {
-        this.handleRealtimeCloudChange(payload?.date);
+        if (this.liveSyncSession === session) this.handleRealtimeCloudChange(payload?.date);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "pt_daily_records" }, (payload) => {
+        if (this.liveSyncSession !== session) return;
         const recordDate = payload.new?.date || payload.old?.date;
         if (recordDate) this.handleRealtimeCloudChange(recordDate, payload.new?.updated_at || null);
       });
@@ -479,6 +481,7 @@ class PTCloudSync {
       return true;
     } catch (_) {
       this._pendingInputDatesSnapshot = null;
+      this.inputHealth?.record("storage");
       this.showSaveIndicator("동기화 대기 목록 저장 실패 · 기기 저장 공간을 확인해 주세요", true);
       return false;
     }
@@ -730,8 +733,11 @@ class PTCloudSync {
   }
 
   async pullFromCloud(dateStr, showNotice = false, { checkVersion = false } = {}) {
+    // A reconnect can happen before this read joins activePulls.
+    const session = this.liveSyncSession, client = this.supabaseClient;
     try { await this.syncBaselinesReady; await this._baselineWrite; await this._recordWrite; }
     catch (_) { this.showSaveIndicator('동기화 기준 저장·복원 확인 필요 · 동기화 보류', true); return; }
+    if (session !== this.liveSyncSession || client !== this.supabaseClient) return;
     if (this.pendingSyncDates?.has(dateStr) || this.activePushes?.has(dateStr) ||
         (dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell()))) {
       if (dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell())) {
@@ -740,7 +746,6 @@ class PTCloudSync {
       return;
     }
     const localAtRequest = JSON.stringify(this.dataStore[dateStr] || []);
-    const client = this.supabaseClient;
     if (!client) {
       if (showNotice) alert("Supabase가 연결되어 있지 않습니다.");
       return;
@@ -758,7 +763,9 @@ class PTCloudSync {
     }
     const operation = { force: !checkVersion };
     this.recordPullOperations.set(dateStr, operation);
-    const current = () => this.supabaseClient === client && !this.pendingSyncDates.has(dateStr) &&
+    // A reconnect may reuse the same client. Retired responses no longer own this date.
+    const ownsRead = () => this.supabaseClient === client && this.recordPullOperations.get(dateStr) === operation;
+    const current = () => ownsRead() && !this.pendingSyncDates.has(dateStr) &&
       localAtRequest === JSON.stringify(this.dataStore[dateStr] || []) &&
       !(dateStr === this.currentDate && (this.isCellInteractionActive?.() ?? this.isEditingCell()));
     const rememberVersion = data => {
@@ -837,11 +844,12 @@ class PTCloudSync {
               changed && this.persistDataStore()
             ]);
           } catch (error) {
+            this.inputHealth?.record("storage");
             this.showSaveIndicator("수신 자료 기기 저장 실패 · 저장 공간을 확인해 주세요", true);
             throw error;
           }
           // A newer edit or connection owns its own status and version.
-          if (this.supabaseClient !== client || this.pendingSyncDates.has(dateStr) ||
+          if (!ownsRead() || this.pendingSyncDates.has(dateStr) ||
               JSON.stringify(this.dataStore[dateStr] || []) !== appliedSnapshot) return;
           rememberVersion(data);
           if (!changed) return;

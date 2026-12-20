@@ -233,7 +233,6 @@ class PTAutocomplete {
     input.dataset.autocompleteQuery = query;
     const typedValue = this.assembleHangul(query).trim();
     const showTypedValue = includeTypedValue && ["name", "part", "extra", "memo", "specialNote"].includes(colKey) && Boolean(typedValue);
-    const typedOnly = showTypedValue && !isPresetPicker && candidates.length === 0;
     // Matching ignores case, but choosing a candidate must retain its spelling:
     // the typed "mw" and the registered "MW" are different selectable values.
     if (showTypedValue) candidates = this.deduplicatePresetCandidates(colKey, [typedValue, ...candidates], query);
@@ -256,6 +255,9 @@ class PTAutocomplete {
         candidates = this.deduplicatePresetCandidates(colKey,[...retained, ...candidates, ...pendingMatches],query);
       }
     }
+    // The part lookup already includes the typed text before deduplication.
+    const typedOnly = showTypedValue && !isPresetPicker && candidates.length === 1 &&
+      String(candidates[0]) === typedValue;
     // Delayed IME/input events and cloud refreshes must not reset keyboard selection.
     if (sameQuery && previous.typedOnly === typedOnly && candidates?.length === previous.candidates.length &&
         candidates.every((candidate, index) => this.getPresetCandidateIdentity(candidate) === this.getPresetCandidateIdentity(previous.candidates[index])) &&
@@ -380,7 +382,7 @@ class PTAutocomplete {
       candidates,
       query,
       selectedIndex,
-      typedOnly: typedOnly && candidates.length === 1,
+      typedOnly,
       isPresetPicker: Boolean(isPresetPicker)
     };
     this.updateInlineAutocompletePreview();

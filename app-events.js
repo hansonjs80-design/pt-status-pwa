@@ -554,6 +554,12 @@ class PTAppEvents {
     }, true);
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
     this.initCellWindowFocus();
+    document.addEventListener('close', event => {
+      if (event.target?.tagName !== 'DIALOG' || !this.cloudPullDeferred || !this.supabaseClient ||
+          this.pendingSyncDates?.has(this.currentDate) || this.isCellInteractionActive()) return;
+      this.cloudPullDeferred = false;
+      void this.pullFromCloud(this.currentDate, false, { checkVersion: true });
+    }, true);
     window.addEventListener("blur", () => {
       this.recentPasteNavigation = null;
       this.searchPromptModifierHeld = false;

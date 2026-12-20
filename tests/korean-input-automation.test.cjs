@@ -1068,3 +1068,24 @@ test('typing a writer initial and pressing ArrowUp or ArrowDown commits and move
   }
 });
 
+
+test('deleting the whole query and immediately committing cannot restore a stale suggestion', () => {
+  for (const column of ['part','memo','specialNote','extra','prescription']) {
+    for (const key of ['Enter','Tab']) {
+      const {app,input,context,cell} = editingFixture({column,value:'123456'});
+      for (const method of ['applyCellFormatting','renderColoredText','saveDataStore','endNativeCellEditing',
+        'selectAutocompleteRightCell','navigateCol','focusSelectedCellEditor']) app[method] = () => {};
+      input.isConnected = true;
+      input.matches = () => true;
+      input.closest = () => cell;
+      context.document.activeElement = input;
+      app.autocompleteState = {input,query:'123456',candidates:['123456'],selectedIndex:0};
+      app.isAutocompleteOpen = () => Boolean(app.autocompleteState);
+      input.value = '';
+      input.setSelectionRange(0,0);
+      input._listeners.input({type:'input',inputType:'deleteContentBackward',isComposing:false});
+      input._listeners.keydown(keyEvent(key,{code:key}));
+      assert.equal(app.getCurrentRows()[0][column], '', column+' '+key);
+    }
+  }
+});

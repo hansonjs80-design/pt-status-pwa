@@ -261,7 +261,13 @@ class PTCellPickers {
     });
 
     document.body.appendChild(menu);
-    this.genderPickerKeyListener = event => this.handleGenderPickerKeyDown(event);
+    this.genderPickerKeyListener = event => {
+      if (!menu.isConnected || this.isBlockingModalOpen?.()) {
+        this.closeGenderDropdown();
+        return;
+      }
+      this.handleGenderPickerKeyDown(event);
+    };
     document.addEventListener("keydown", this.genderPickerKeyListener, true);
 
     // 메뉴 위치 계산 (트리거 버튼 또는 셀 바로 아래)

@@ -297,7 +297,17 @@ class PTDeviceRecovery {
         <p>회사 관리 정책이나 PC 복원 프로그램이 브라우저 데이터를 삭제하면 앱이 이를 막을 수 없습니다. 설치에 사용한 브라우저 프로필과 주소도 동일하게 사용해야 합니다.</p>
         <button type="button" data-recovery-diagnose>저장 상태 확인</button><button type="button" data-recovery-copy>진단 정보 복사</button>
         <textarea data-recovery-diagnostics aria-label="기기 설정 진단 정보" readonly rows="8"></textarea>
+      </details>
+      <details class="settings-card" data-input-details><summary>입력 진단</summary>
+        <p>최근 오류와 응답 지연을 이 탭에 최대 30건 보관합니다. 환자 정보와 입력 내용은 기록하지 않으며 서버에 전송하지 않습니다.</p>
+        <button type="button" data-input-recover>선택한 셀 입력 복구</button>
+        <button type="button" data-input-refresh>기록 확인</button>
+        <button type="button" data-input-copy>기록 복사</button>
+        <button type="button" data-input-clear>기록 삭제</button>
+        <p data-input-message role="status"></p>
+        <textarea data-input-report aria-label="입력 진단 기록" readonly rows="6"></textarea>
       </details>`;
+    this.app.inputHealth?.bind(panel);
     const run = action => async event => {
       event.target.disabled = true;
       try { await action(); } catch (error) { this.message = error.message;this.tools.report(error.message); }
