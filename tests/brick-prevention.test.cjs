@@ -3609,6 +3609,592 @@ test('consecutive gender cell paste never jumps back to the first pasted cell on
   assert.deepEqual({ ...app.activeCell }, { rowIdx: 8, colKey: 'gender' }, 'focus stays on last clicked cell (row 8), never jumping back to first cell (row 4)');
 });
 
+test('v524: renderTable closes orphan autocomplete menu and restores sheet focus for row/gender selections', () => {
+  const doc = {
+    body: null,
+    activeElement: null,
+    documentElement: { classList: { contains: () => false } },
+    elements: new Map(),
+    createElement(tag) { return makeElement(tag, doc); },
+    createDocumentFragment() {
+      const frag = { children: [], appendChild(c) { frag.children.push(c); return c; } };
+      return frag;
+    },
+    getElementById(id) { return doc.elements.get(id) || null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    removeEventListener() {},
+    hasFocus: () => true,
+    visibilityState: 'visible',
+  };
+  doc.body = makeElement('body', doc);
+  doc.body.isConnected = true;
+  doc.activeElement = doc.body;
+
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  sheet.focus = () => { doc.activeElement = sheet; };
+  const tbody = makeElement('tbody', doc);
+  tbody.isConnected = true;
+  tbody.appendChild = (node) => {
+    const list = node.children || [];
+    for (const child of list) {
+      child.parentElement = tbody;
+      child.isConnected = true;
+      tbody.children.push(child);
+    }
+    return node;
+  };
+  tbody.querySelectorAll = (sel) => {
+    const out = [];
+    const walk = (el) => {
+      if (!el?.children) return;
+      for (const c of el.children) {
+        if (sel === '.excel-row[data-row-idx]' && c.dataset?.rowIdx !== undefined) out.push(c);
+        if (sel === '.excel-cell' && c.classList?.contains?.('excel-cell')) out.push(c);
+        if (sel === '.cell-input-element' && c.classList?.contains?.('cell-input-element')) out.push(c);
+        if (sel === '.excel-cell[data-col-idx]' && c.dataset?.colIdx !== undefined) out.push(c);
+        walk(c);
+      }
+    };
+    walk(tbody);
+    return out;
+  };
+  tbody.querySelector = (sel) => {
+    const rowMatch = sel.match(/\[data-row="(\d+)"\]\[data-col="([^"]+)"\]/);
+    if (rowMatch) {
+      const tr = tbody.children.find(r => String(r.dataset?.rowIdx) === rowMatch[1]);
+      return tr?.children.find(td => td.dataset?.col === rowMatch[2]) || null;
+    }
+    return null;
+  };
+  Object.defineProperty(tbody, 'innerHTML', {
+    get: () => '',
+    set: () => {
+      for (const tr of tbody.children) {
+        for (const td of tr.children || []) {
+          for (const c of td.children || []) {
+            if (doc.activeElement === c) doc.activeElement = doc.body;
+            c.isConnected = false;
+          }
+        }
+      }
+      tbody.children = [];
+    },
+  });
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {}, innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ display: 'block' }) },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', platform: 'Win32' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout, clearTimeout,
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    console, Date, Math, Object, Array, String, Number, Boolean, Set, Map, JSON, RegExp, Error, Promise,
+  });
+  ctx.window.document = doc;
+  vm.runInContext(source + '\nglobalThis.PTApp = PTApp;', ctx);
+  const app = Object.create(ctx.PTApp.prototype);
+  const rows = [{ no: '', gender: '', chartNo: '', name: '홍길동', part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '', visitTime: '' }];
+  Object.assign(app, {
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': rows },
+    elTableBody: tbody,
+    elSheetContainer: sheet,
+    elFormulaInput: makeElement('input', doc),
+    elCellAddress: makeElement('div', doc),
+    elSelectedCellCoords: makeElement('div', doc),
+    elSearchInput: makeElement('input', doc),
+    activeCell: null,
+    selectedRowRange: { minRow: 0, maxRow: 0 },
+    selectedRange: { minRow: 0, maxRow: 0, minCol: 0, maxCol: 9 },
+    getDefaultRowCount: () => 1,
+    normalizeRowAllocation() {},
+    getNewPatientRowFlags: list => list.map(() => false),
+    applyCellFormatting() {},
+    renderColoredText() {},
+    restoreCurrentTableHeader() {},
+    captureSearchPromptFocus: () => null,
+    captureHistorySearchSelection: () => null,
+    restoreSearchPromptFocus() {},
+    clearCrossDateSelection() {},
+    renderClipboardSelection() {},
+    paintCellSet() {},
+    cancelFillDrag() {},
+    updateFontColorIndicator() {},
+    updateBackgroundColorIndicator() {},
+    updateUnderlineIndicator() {},
+    updateActiveHeaders() {},
+    updateHistoryDestinationHighlight() {},
+    syncMainColumnWidths() {},
+    clearHeaderSelections() {},
+    closeGenderDropdown() {},
+    hideContextMenu() {},
+    isBlockingModalOpen: () => false,
+    isSearchDialogOpen: () => false,
+  });
+
+  // Simulate orphan autocomplete menu left attached on document.body
+  const orphanMenu = makeElement('div', doc);
+  orphanMenu.id = 'cellAutocompleteMenu';
+  orphanMenu.isConnected = true;
+  doc.elements.set('cellAutocompleteMenu', orphanMenu);
+  doc.body.appendChild(orphanMenu);
+  const oldInput = makeElement('input', doc);
+  oldInput.isConnected = true;
+  app.autocompleteState = { input: oldInput, rowIdx: 0, colKey: 'memo', candidates: ['가'], selectedIndex: 0 };
+  app.closeAutocompleteMenu = () => {
+    doc.elements.delete('cellAutocompleteMenu');
+    app.autocompleteState = null;
+  };
+
+  doc.activeElement = doc.body;
+  app.renderTable();
+
+  assert.equal(app.autocompleteState, null, 'renderTable must close orphan autocomplete state before clearing table DOM');
+  assert.equal(doc.getElementById('cellAutocompleteMenu'), null, 'renderTable must remove orphan autocomplete menu');
+  assert.equal(doc.activeElement, sheet, 'renderTable must restore sheet focus when activeCell is null and focus fell to document.body');
+
+  // Verify blur-triggered commitAndBlur restores focus to sheet when focus drops to body
+  const app2 = Object.create(ctx.PTApp.prototype);
+  const cell0 = makeElement('td', doc);
+  cell0.dataset = { row: '0', col: 'memo', colIdx: '8' };
+  cell0.isConnected = true;
+  Object.assign(app2, {
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': rows },
+    elTableBody: tbody,
+    elSheetContainer: sheet,
+    elFormulaInput: makeElement('input', doc),
+    activeCell: { rowIdx: 0, colKey: 'memo' },
+    getCurrentRows: () => rows,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    loadSearchHistory: async () => {},
+    isKoreanPreferredColumn: () => true,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    refreshEditorTextColors() {},
+    updateInlineAutocompletePreview() {},
+    refreshNativeLanguagePreview() {},
+    applyCellFormatting() {},
+    renderColoredText() {},
+    updateEditorTextColors() {},
+    endNativeCellEditing() {},
+    applyAutocompleteColor() {},
+    applyCompoundPatientInput: () => false,
+    closeAutocompleteMenu() {},
+    isBlockingModalOpen: () => false,
+    isSearchDialogOpen: () => false,
+  });
+  app2.startInlineEdit(0, 'memo', cell0, false);
+  const editor = cell0.querySelector('input');
+  assert.ok(editor);
+  // Simulate browser dropping focus to document.body right before blur handler runs
+  doc.activeElement = doc.body;
+  editor.dispatchEvent({ type: 'blur' });
+  assert.equal(doc.activeElement, sheet, 'blur-triggered commitAndBlur must restore focus to sheet container instead of leaving it on document.body');
+});
+
+test('v524: stale armed input in wrong cell is inactive, nativeComposing armed editor unlocks on edit, and redirectChartName marks committed', () => {
+  const doc = {
+    body: null,
+    activeElement: null,
+    documentElement: { classList: { contains: () => false } },
+    createElement(tag) { return makeElement(tag, doc); },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+    hasFocus: () => true,
+    visibilityState: 'visible',
+  };
+  doc.body = makeElement('body', doc);
+  doc.activeElement = doc.body;
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  sheet.focus = () => { doc.activeElement = sheet; };
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {}, getComputedStyle: () => ({ display: 'block' }) },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', platform: 'Win32' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout, clearTimeout,
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    console, Date, Math, Object, Array, String, Number, Boolean, Set, Map, JSON, RegExp, Error, Promise,
+  });
+  ctx.window.document = doc;
+  vm.runInContext(source + '\nglobalThis.PTApp = PTApp;', ctx);
+  const app = Object.create(ctx.PTApp.prototype);
+  const rows = [{ no: '', gender: '', chartNo: '123', name: '', part: '', prescription: '', extra: '', writer: '', memo: '기존', specialNote: '' }];
+  Object.assign(app, {
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': rows },
+    elSheetContainer: sheet,
+    elFormulaInput: makeElement('input', doc),
+    elSearchInput: makeElement('input', doc),
+    activeCell: { rowIdx: 2, colKey: 'name' },
+    crossDateSelection: null,
+    selectedRowRange: null,
+    selectedColumnRange: null,
+    getCurrentRows: () => rows,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    loadSearchHistory: async () => {},
+    isKoreanPreferredColumn: () => true,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    refreshEditorTextColors() {},
+    updateInlineAutocompletePreview() {},
+    refreshNativeLanguagePreview() {},
+    applyCellFormatting() {},
+    renderColoredText() {},
+    updateEditorTextColors() {},
+    endNativeCellEditing() {},
+    applyAutocompleteColor() {},
+    applyCompoundPatientInput: () => false,
+    closeAutocompleteMenu() {},
+    isCellAutocompleteEnabled: () => false,
+    refreshNewPatientRows() {},
+    selectCell() {},
+  });
+
+  // 1. Stale armed input in row 0 while activeCell is row 2 must be considered inactive
+  const staleCell = makeElement('td', doc);
+  staleCell.dataset = { row: '0', col: 'memo' };
+  const staleInput = makeElement('input', doc);
+  staleInput.isConnected = true;
+  staleInput.classList.add('cell-input-element', 'is-armed');
+  staleInput.closest = (sel) => sel === '.excel-cell' ? staleCell : null;
+  assert.equal(app.isInactiveTextControl(staleInput), true, 'armed input belonging to a non-active cell must be treated as inactive');
+
+  // 2. Armed input stuck with nativeComposing="true" must still activate on Enter/F2/dblclick (armed=false)
+  const cellMemo = makeElement('td', doc);
+  cellMemo.dataset = { row: '0', col: 'memo' };
+  cellMemo.isConnected = true;
+  app.activeCell = { rowIdx: 0, colKey: 'memo' };
+  app.startInlineEdit(0, 'memo', cellMemo, true);
+  const stuckArmed = cellMemo.querySelector('input');
+  stuckArmed.dataset.nativeComposing = 'true';
+  stuckArmed.dataset.composing = 'true';
+  app.startInlineEdit(0, 'memo', cellMemo, false);
+  assert.equal(stuckArmed.classList.contains('is-armed'), false, 'startInlineEdit(armed=false) must activate an armed editor even if nativeComposing got stuck true');
+  assert.equal(stuckArmed.dataset.nativeComposing, 'false', 'stuck nativeComposing must be cleared when activating armed editor');
+
+  // 3. redirectChartName must mark the old chartNo input as committed and remove it
+  const chartCell = makeElement('td', doc);
+  chartCell.dataset = { row: '0', col: 'chartNo' };
+  chartCell.isConnected = true;
+  const nameCell = makeElement('td', doc);
+  nameCell.dataset = { row: '0', col: 'name' };
+  nameCell.isConnected = true;
+  app.elTableBody = {
+    querySelector: (sel) => sel.includes('col="name"') ? nameCell : null,
+    querySelectorAll: () => [],
+  };
+  app.activeCell = { rowIdx: 0, colKey: 'chartNo' };
+  app.startInlineEdit(0, 'chartNo', chartCell, false);
+  const chartInput = chartCell.querySelector('input');
+  chartInput.value = '123홍길동';
+  chartInput.dispatchEvent({
+    type: 'keydown', key: 'Enter', code: 'Enter', keyCode: 13,
+    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  });
+  assert.equal(chartInput.dataset.committed, 'true', 'redirectChartName must mark the retired chartNo input as committed');
+  assert.equal(chartInput.isConnected, false, 'redirectChartName must remove the retired chartNo input from the cell');
+});
+
+test('v524: stale fillDrag, empty crossDateResults, and detached genderPickerMenu do not brick keyboard or sync', () => {
+  const doc = {
+    body: null,
+    activeElement: null,
+    documentElement: { classList: { contains: () => false } },
+    elements: new Map(),
+    createElement(tag) { return makeElement(tag, doc); },
+    getElementById(id) { return doc.elements.get(id) || null; },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.body = makeElement('body', doc);
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  doc.activeElement = sheet;
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {} },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', platform: 'Win32' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout, clearTimeout, console, Date, Math, Object, Array, String, Number, Boolean, Set, Map, JSON, RegExp, Error, Promise,
+  });
+  ctx.window.document = doc;
+  vm.runInContext(source + '\nglobalThis.PTApp = PTApp;', ctx);
+  const app = Object.create(ctx.PTApp.prototype);
+  let navigated = false;
+  Object.assign(app, {
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': [{ no: '' }, { no: '' }] },
+    elSheetContainer: sheet,
+    elTableBody: { querySelector: () => makeElement('td', doc), querySelectorAll: () => [] },
+    elFormulaInput: makeElement('input', doc),
+    elSearchInput: makeElement('input', doc),
+    activeCell: { rowIdx: 0, colKey: 'no' },
+    getCurrentRows: () => app.dataStore['2026-12-23'],
+    cancelFillDrag() { app.fillDrag = null; },
+    clearCrossDateSelection() { app.crossDateSelection = null; },
+    closeGenderDropdown() { app.genderPickerState = null; },
+    closeAutocompleteMenu() {},
+    isBlockingModalOpen: () => false,
+    isSearchDialogOpen: () => false,
+    usesNativeCellInput: () => true,
+    selectCell() { navigated = true; },
+    ensureCurrentCellVisible() {},
+  });
+
+  // 1. Stale fillDrag from another date or missing is-fill-dragging class must self-cancel and allow arrows
+  app.fillDrag = { date: '2026-12-23', rowIdx: 0, colKey: 'no', endRow: 0 };
+  app.handleGlobalKeyDown({
+    type: 'keydown', key: 'ArrowDown', code: 'ArrowDown', keyCode: 40,
+    target: sheet, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    preventDefault() {}, stopPropagation() {},
+  });
+  assert.equal(app.fillDrag, null, 'stale fillDrag without is-fill-dragging must cancel automatically');
+  assert.equal(navigated, true, 'arrow navigation must continue after cancelling stale fillDrag');
+
+  // 2. Empty crossDateResults with lingering crossDateSelection must not swallow sheet keys
+  navigated = false;
+  app.crossDateSelection = { minRow: 0, maxRow: 0, minCol: 0, maxCol: 0, startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
+  app.crossDateResults = [];
+  app.handleGlobalKeyDown({
+    type: 'keydown', key: 'ArrowDown', code: 'ArrowDown', keyCode: 40,
+    target: sheet, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    preventDefault() {}, stopPropagation() {},
+  });
+  assert.equal(app.crossDateSelection, null, 'lingering crossDateSelection with empty crossDateResults must clear');
+  assert.equal(navigated, true, 'arrow navigation must work after clearing empty crossDateSelection');
+
+  // 3. Detached genderPickerMenu must not keep isCellInteractionActive() true
+  app.genderPickerState = { rowIdx: 0 };
+  doc.elements.delete('genderPickerMenu');
+  assert.equal(app.isCellInteractionActive(), false, 'orphan genderPickerState without connected #genderPickerMenu must not block interactions');
+});
+
+test('v524: Windows IME Process/229 control keys work on armed inputs and idle Enter commits active editors', () => {
+  const doc = {
+    body: null,
+    activeElement: null,
+    documentElement: { classList: { contains: () => false } },
+    createElement(tag) { return makeElement(tag, doc); },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.body = makeElement('body', doc);
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  sheet.focus = () => { doc.activeElement = sheet; };
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {}, getComputedStyle: () => ({ display: 'block' }) },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', platform: 'Win32' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout, clearTimeout,
+    KeyboardEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
+    console, Date, Math, Object, Array, String, Number, Boolean, Set, Map, JSON, RegExp, Error, Promise,
+  });
+  ctx.window.document = doc;
+  vm.runInContext(source + '\nglobalThis.PTApp = PTApp;', ctx);
+  const app = Object.create(ctx.PTApp.prototype);
+  const rows = [{ no: '', gender: '', chartNo: '', name: '', part: '', prescription: '', extra: '', writer: '', memo: '', specialNote: '' }];
+  const sheetEvents = [];
+  sheet.dispatchEvent = (ev) => { sheetEvents.push(ev); };
+
+  const cellMemo = makeElement('td', doc);
+  cellMemo.dataset = { row: '0', col: 'memo' };
+  cellMemo.isConnected = true;
+  Object.assign(app, {
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': rows },
+    elTableBody: { querySelector: () => cellMemo, querySelectorAll: () => [] },
+    elSheetContainer: sheet,
+    elFormulaInput: makeElement('input', doc),
+    elSearchInput: makeElement('input', doc),
+    activeCell: { rowIdx: 0, colKey: 'memo' },
+    getCurrentRows: () => rows,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    loadSearchHistory: async () => {},
+    isKoreanPreferredColumn: () => true,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    refreshEditorTextColors() {},
+    updateInlineAutocompletePreview() {},
+    refreshNativeLanguagePreview() {},
+    applyCellFormatting() {},
+    renderColoredText() {},
+    updateEditorTextColors() {},
+    endNativeCellEditing() {},
+    applyAutocompleteColor() {},
+    applyCompoundPatientInput: () => false,
+    closeAutocompleteMenu() {},
+    isCellAutocompleteEnabled: () => false,
+    selectAutocompleteAdjacentCell() {},
+  });
+
+  // 1. Armed cell receiving Process with empty code and keyCode=113 (F2) must activate edit mode
+  app.startInlineEdit(0, 'memo', cellMemo, true);
+  const armedInput = cellMemo.querySelector('input');
+  armedInput.dispatchEvent({
+    type: 'keydown', key: 'Process', code: '', keyCode: 113, which: 113,
+    isComposing: true, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  });
+  assert.equal(armedInput.classList.contains('is-armed'), false, 'F2 via Process/113 must unlock armed editor');
+
+  // 2. Armed cell receiving Process with empty code and keyCode=27 (Escape) must forward Escape to sheet
+  armedInput.classList.add('is-armed');
+  sheetEvents.length = 0;
+  armedInput.dispatchEvent({
+    type: 'keydown', key: 'Process', code: '', keyCode: 27, which: 27,
+    isComposing: true, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  });
+  assert.equal(sheetEvents.at(-1)?.key, 'Escape', 'Escape via Process/27 must be forwarded from armed input');
+
+  // 3. Active non-composing editor receiving Enter with keyCode=229 must commit instead of being swallowed
+  app.startInlineEdit(0, 'memo', cellMemo, false);
+  const activeInput = cellMemo.querySelector('input');
+  activeInput.value = '테스트';
+  activeInput.dataset.composing = 'false';
+  activeInput.dataset.nativeComposing = 'false';
+  activeInput.dispatchEvent({
+    type: 'keydown', key: 'Enter', code: 'Enter', keyCode: 229, which: 229,
+    isComposing: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+  });
+  assert.equal(activeInput.dataset.committed, 'true', 'non-composing Enter with keyCode=229 must commit the active editor');
+  assert.equal(rows[0].memo, '테스트');
+
+  // 4. handleSelectedTextCellEnter recognizes Process + code Enter / keyCode 13
+  app.activeCell = { rowIdx: 0, colKey: 'memo' };
+  let opened = 0;
+  app.startInlineEdit = () => { opened++; };
+  assert.equal(app.handleSelectedTextCellEnter({
+    key: 'Process', code: '', keyCode: 13, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    preventDefault() {}, stopPropagation() {},
+  }), true, 'handleSelectedTextCellEnter must recognize Process/keyCode 13');
+  assert.equal(opened, 1);
+});
+
+test('v524: direct typing on focused sheet captures first char and arrow keys recover from toolbar button focus', () => {
+  const doc = {
+    body: null,
+    activeElement: null,
+    documentElement: { classList: { contains: () => false } },
+    createElement(tag) { return makeElement(tag, doc); },
+    getElementById: () => null,
+    querySelector: (sel) => sel.includes('[data-row="0"][data-col="memo"]') ? cellMemo : null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.body = makeElement('body', doc);
+  const sheet = makeElement('div', doc);
+  sheet.isConnected = true;
+  sheet.focus = () => { doc.activeElement = sheet; };
+  const cellMemo = makeElement('td', doc);
+  cellMemo.dataset = { row: '0', col: 'memo', colIdx: '8' };
+  cellMemo.isConnected = true;
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {}, getComputedStyle: () => ({ display: 'block' }) },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', platform: 'Win32' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout, clearTimeout, Event: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
+    console, Date, Math, Object, Array, String, Number, Boolean, Set, Map, JSON, RegExp, Error, Promise,
+  });
+  ctx.window.document = doc;
+  vm.runInContext(source + '\nglobalThis.PTApp = PTApp;', ctx);
+  const app = Object.create(ctx.PTApp.prototype);
+  const rows = [{ no: '', gender: '', chartNo: '', name: '', part: '', prescription: '', extra: '', writer: '', memo: '이전값', specialNote: '' }];
+  Object.assign(app, {
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': rows },
+    elTableBody: { querySelector: (sel) => sel.includes('memo') || sel.includes('no') ? cellMemo : null, querySelectorAll: () => [] },
+    elSheetContainer: sheet,
+    elFormulaInput: makeElement('input', doc),
+    elSearchInput: makeElement('input', doc),
+    activeCell: { rowIdx: 0, colKey: 'memo' },
+    getCurrentRows: () => rows,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    loadSearchHistory: async () => {},
+    isKoreanPreferredColumn: () => true,
+    usesNativeCellInput: () => true,
+    getCellInputLanguage: () => 'kor',
+    initMemoInput() {},
+    refreshEditorTextColors() {},
+    updateInlineAutocompletePreview() {},
+    refreshNativeLanguagePreview() {},
+    applyCellFormatting() {},
+    renderColoredText() {},
+    updateEditorTextColors() {},
+    endNativeCellEditing() {},
+    applyAutocompleteColor() {},
+    applyCompoundPatientInput: () => false,
+    closeAutocompleteMenu() {},
+    isCellAutocompleteEnabled: () => false,
+    isBlockingModalOpen: () => false,
+    isSearchDialogOpen: () => false,
+    ensureCurrentCellVisible() {},
+  });
+
+  // 1. Armed input exists without focus; typing 'a' on sheet must activate it and capture 'a'
+  app.startInlineEdit(0, 'memo', cellMemo, true);
+  doc.activeElement = sheet;
+  app.handleGlobalKeyDown({
+    type: 'keydown', key: 'a', code: 'KeyA', keyCode: 65,
+    target: sheet, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    isComposing: false, preventDefault() {}, stopPropagation() {},
+  });
+  const editor = cellMemo.querySelector('input');
+  assert.equal(editor.classList.contains('is-armed'), false, 'direct typing on sheet must unlock an unfocused armed input');
+  assert.equal(editor.value, 'a', 'direct typing on sheet must preserve the first typed character');
+
+  // 2. activeCell is null and focus is on a toolbar button -> arrow key recovers to a fallback cell
+  const toolbarBtn = makeElement('button', doc);
+  toolbarBtn.matches = () => false;
+  toolbarBtn.closest = () => null;
+  doc.activeElement = toolbarBtn;
+  app.activeCell = null;
+  app.crossDateSelection = null;
+  app.selectedRowRange = null;
+  app.selectedRowIdx = 0;
+  app.selectedColKey = 'memo';
+  let recovered = null;
+  app.selectCell = (r, c) => { recovered = { r, c }; };
+  app.handleGlobalKeyDown({
+    type: 'keydown', key: 'ArrowDown', code: 'ArrowDown', keyCode: 40,
+    target: toolbarBtn, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    preventDefault() {}, stopPropagation() {},
+  });
+  assert.deepEqual(recovered, { r: 0, c: 'memo' }, 'arrow key from toolbar button must recover sheet cell selection when activeCell is null');
+});
+
 
 
 

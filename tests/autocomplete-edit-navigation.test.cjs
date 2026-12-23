@@ -1368,11 +1368,12 @@ test('open gender picker defers cloud pull, records undo, and marks pendingSyncD
     };
     return el;
   };
+  const menuEl = { isConnected: true };
   const context = vm.createContext({
     window: { addEventListener() {} },
     document: {
       activeElement: null,
-      getElementById: () => null,
+      getElementById: (id) => (id === 'genderPickerMenu' && app?.genderPickerState ? menuEl : null),
       querySelector: () => null,
       querySelectorAll: () => [],
       createElement: makeEl,

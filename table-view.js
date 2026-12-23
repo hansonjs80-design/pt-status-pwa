@@ -9,6 +9,7 @@ class PTTableView {
       this._preservedHistoryScrollTop = existingHistoryWrap.scrollTop;
     }
     this.restoreCurrentTableHeader();
+    if (this.autocompleteState) this.closeAutocompleteMenu();
     this.cancelFillDrag();
     if (!this._isPasting) {
       this.clearCrossDateSelection();
@@ -278,10 +279,21 @@ class PTTableView {
       const { rowIdx, colKey } = this.activeCell;
       const cell = this.elTableBody.querySelector(`[data-row="${rowIdx}"][data-col="${colKey}"]`);
       if (cell) this.startInlineEdit(rowIdx, colKey, cell, true);
-    } else if (this.activeCell?.colKey === "gender" &&
-        !(this.isSearchDialogOpen?.() ?? (this.elSearchPromptModal?.style?.display === 'flex')) &&
+      if (typeof document !== "undefined" &&
+          (!document.activeElement || document.activeElement === document.body) &&
+          !this.isBlockingModalOpen?.() &&
+          document.hasFocus?.() !== false &&
+          document.visibilityState !== "hidden") {
+        this.elSheetContainer?.focus?.({ preventScroll: true });
+      }
+    } else if (!(this.isSearchDialogOpen?.() ?? (this.elSearchPromptModal?.style?.display === 'flex')) &&
         !this.isBlockingModalOpen?.() &&
-        typeof document !== "undefined" && (!document.activeElement || document.activeElement === document.body)) {
+        typeof document !== "undefined" &&
+        (!document.activeElement || document.activeElement === document.body) &&
+        document.hasFocus?.() !== false &&
+        document.visibilityState !== "hidden" &&
+        (this.activeCell?.colKey === "gender" || this.selectedRowRange || this.selectedColumnRange ||
+         this.selectedRange || this.selectedCellSet || this.crossDateSelection)) {
       this.elSheetContainer?.focus?.({ preventScroll: true });
     }
     if (this.genderPickerState) {
@@ -309,6 +321,21 @@ class PTTableView {
       if (!cellElement) return;
     }
     this.closeAutocompleteMenu();
+    if (this.elTableBody?.querySelectorAll) {
+      const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+      for (const el of this.elTableBody.querySelectorAll(".cell-input-element")) {
+        if (cellElement?.contains?.(el)) continue;
+        if (el.dataset?.committed === "true" || (el.classList?.contains?.("is-armed") && activeEl !== el)) {
+          el.editorColorPreview?.remove?.();
+          el.nativeLanguagePreview?.remove?.();
+          el.remove?.();
+        }
+      }
+      if (activeEl?.matches?.(".cell-input-element") && !cellElement?.contains?.(activeEl) &&
+          (colKey === "gender" || (this.isSearchDialogOpen?.() ?? (this.elSearchPromptModal?.style?.display === "flex")))) {
+        activeEl.blur?.();
+      }
+    }
     this.activeCell = { rowIdx, colKey };
     const rows = this.getCurrentRows();
     this.historyApplyTarget = { date: this.currentDate, rowIdx, rows, row: rows[rowIdx], colKey };
@@ -426,7 +453,7 @@ class PTTableView {
       if (currentValue === null || currentValue === undefined || String(currentValue).trim() === "") return;
       this.fillDrag = { rowIdx: Number(row), colKey: col, colIdx: Number(colIdx),
         value: col === "writer" ? this.normalizeWriterInput(currentValue) : currentValue,
-        endRow: Number(row), date: this.currentDate,
+        endRow: Number(row), date: this.currentDate, startedAt: Date.now(),
         ...(history ? { kind: 'history', sources: [...this.crossDateResults],
           formatting: this.captureCellFormatting(source, col, cellElement) } : {}) };
       this.isSelectingCrossDate = false;

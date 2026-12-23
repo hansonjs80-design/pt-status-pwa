@@ -370,7 +370,9 @@ class PTCellEditor {
       el.nativeLanguagePreview?.remove?.();
       el.remove?.();
     });
-    const existingEditor = cellElement.querySelector("input");
+    const rawExistingEditor = cellElement.querySelector("input");
+    const existingEditor = rawExistingEditor && rawExistingEditor.isConnected !== false &&
+      rawExistingEditor.dataset?.committed !== "true" ? rawExistingEditor : null;
     if (existingEditor) {
       if (typeof document !== "undefined" && document.activeElement !== existingEditor &&
           (existingEditor.dataset?.nativeComposing === "true" || existingEditor.dataset?.composing === "true")) {
@@ -402,7 +404,10 @@ class PTCellEditor {
         } else {
           existingEditor._inputLanguage = this.getCellInputLanguage(colKey);
         }
-        if (!armed && existingEditor.dataset.nativeComposing !== "true") {
+        if (!armed) {
+          existingEditor._resetEditorComposing?.();
+          existingEditor.dataset.nativeComposing = "false";
+          existingEditor.dataset.composing = "false";
           delete existingEditor.dataset.navigationInputGuard;
           delete existingEditor.dataset.navigationInputGuardUntil;
           this.activateNativeEditor(existingEditor);
@@ -577,6 +582,7 @@ class PTCellEditor {
       const nameCell = this.elTableBody.querySelector(`[data-row="${rowIdx}"][data-col="name"]`);
       if (!nameCell) return false;
       isCommitted = true;
+      input.dataset.committed = "true";
       clearTimeout(_hangulRepairTimer);
       clearTimeout(_acDebounceTimer);
       this.closeAutocompleteMenu();
@@ -588,6 +594,9 @@ class PTCellEditor {
       }
       this.applyCellFormatting(cellElement, rows[rowIdx], colKey);
       this.renderColoredText(cellElement, rows[rowIdx], colKey);
+      input.editorColorPreview?.remove?.();
+      input.nativeLanguagePreview?.remove?.();
+      if (input.isConnected) input.remove?.();
       save();
       this.refreshNewPatientRows();
       // The OS may deliver the source IME's final input after focus has moved.
@@ -765,8 +774,11 @@ class PTCellEditor {
       }
       input.editorColorPreview?.remove?.();
       if (input.isConnected) input.remove?.();
-      if (wasFocused && typeof document !== "undefined" &&
-          (!document.activeElement || document.activeElement === document.body || document.activeElement === input)) {
+      const focusOnBody = typeof document !== "undefined" &&
+        (!document.activeElement || document.activeElement === document.body || document.activeElement === input);
+      if (focusOnBody &&
+          (wasFocused || (!this.isBlockingModalOpen?.() && !this.isSearchDialogOpen?.() &&
+            document.hasFocus?.() !== false && document.visibilityState !== "hidden"))) {
         this.elSheetContainer?.focus?.({ preventScroll: true });
       }
       if (colKey === "gender") {
@@ -834,13 +846,22 @@ class PTCellEditor {
     });
 
     input.addEventListener("keydown", (e) => {
-      if (isCommitted || input.dataset.committed === "true" || input.isConnected === false) {
+      const staleArmedInWrongCell = !historyEdit &&
+        input.classList.contains("is-armed") &&
+        ((this.activeCell && (this.activeCell.rowIdx !== rowIdx || this.activeCell.colKey !== colKey)) ||
+          Boolean(this.crossDateSelection || this.selectedRowRange || this.selectedColumnRange));
+      if (isCommitted || input.dataset.committed === "true" || input.isConnected === false || staleArmedInWrongCell) {
+        if (staleArmedInWrongCell) {
+          isCommitted = true;
+          input.dataset.committed = "true";
+        }
         if (input.isConnected) input.remove?.();
         if (typeof document !== "undefined" &&
             (!document.activeElement || document.activeElement === document.body || document.activeElement === input)) {
-          this.elSheetContainer?.focus?.({ preventScroll: true });
+          if (staleArmedInWrongCell && (this.activeCell || this.crossDateSelection)) this.focusSelectedCellEditor?.();
+          else this.elSheetContainer?.focus?.({ preventScroll: true });
         }
-        e.stopImmediatePropagation();
+        e.stopImmediatePropagation?.();
         return;
       }
       if (input._imeCaretHandoff) {
@@ -1220,9 +1241,20 @@ class PTCellEditor {
       const englishCandidateKey = (input._inputLanguage === "eng" || input._forcedCorrectionProjection) && this.isAutocompleteOpen() &&
         !e.ctrlKey && !e.metaKey && !e.altKey &&
         ["Enter", "NumpadEnter", "Tab", "ArrowUp", "ArrowDown"].includes(e.code || e.key);
+      const resolveArmedControlKey = (ev) => {
+        if (!["Process", "Unidentified"].includes(ev.key)) return null;
+        if (ev.code && ev.code !== "Unidentified") return ev.code === "NumpadEnter" ? "Enter" : ev.code;
+        return { 13: "Enter", 9: "Tab", 27: "Escape", 8: "Backspace", 46: "Delete", 113: "F2", 36: "Home", 35: "End", 33: "PageUp", 34: "PageDown" }[ev.keyCode || ev.which] || null;
+      };
+      const armedControlKey = input.classList.contains("is-armed") ? resolveArmedControlKey(e) : null;
       const armedArrow = input.classList.contains("is-armed") && this.getSheetArrowKey?.(e);
+      const isEnterEvent = e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter" ||
+        (["Process", "Unidentified"].includes(e.key) && (e.keyCode === 13 || e.which === 13));
+      const idleImeEnter = !input.classList.contains("is-armed") && isEnterEvent &&
+        e.isComposing === false && !composing &&
+        input.dataset.composing !== "true" && input.dataset.nativeComposing !== "true";
       const isArmedNavigationKey = input.classList.contains("is-armed") && !e.altKey &&
-        (armedArrow || e.ctrlKey || e.metaKey ||
+        (armedArrow || armedControlKey || e.ctrlKey || e.metaKey ||
          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.key) ||
          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "NumpadEnter", "Tab", "Escape", "Delete", "Backspace", "Home", "End", "PageUp", "PageDown", "F2"].includes(e.code));
       const nonComposingPhysicalKey = e.isComposing === false && e.keyCode !== 229 && e.which !== 229 &&
@@ -1239,7 +1271,7 @@ class PTCellEditor {
         input.dataset.nativeComposing = "false";
         this.refreshNativeLanguagePreview?.(input);
       }
-      if ((composing || e.isComposing || e.keyCode === 229) && !englishCandidateKey && !isArmedNavigationKey) {
+      if ((composing || e.isComposing || e.keyCode === 229) && !englishCandidateKey && !isArmedNavigationKey && !idleImeEnter) {
         const rawArrow = ["Process", "Unidentified"].includes(e.key) && e.code ? e.code : (e.key || e.code);
         if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
             (rawArrow === "ArrowLeft" || rawArrow === "ArrowRight")) {
@@ -1270,15 +1302,15 @@ class PTCellEditor {
         e.preventDefault(); e.stopPropagation(); input.blur(); this.jumpToFirstRecord(); return;
       }
       if (input.classList.contains("is-armed")) {
-        if (e.key === "F2" || e.code === "F2") {
+        const effectiveKey = armedArrow || armedControlKey || (["Process", "Unidentified"].includes(e.key) && e.code
+          ? (e.code === "NumpadEnter" ? "Enter" : e.code)
+          : e.key);
+        if (effectiveKey === "F2" || e.code === "F2") {
           e.preventDefault(); e.stopPropagation();
           this.activateNativeEditor(input);
           input.setSelectionRange(input.value.length, input.value.length);
           return;
         }
-        const effectiveKey = armedArrow || (["Process", "Unidentified"].includes(e.key) && e.code
-          ? (e.code === "NumpadEnter" ? "Enter" : e.code)
-          : e.key);
         const shortcut = e.ctrlKey || e.metaKey || ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Delete", "Backspace", "Enter", "Tab", "Escape"].includes(effectiveKey);
         const writerKey = colKey === "writer" && /^Key[A-Z]$/.test(e.code) && !e.altKey;
         if (shortcut || writerKey) {
@@ -1413,8 +1445,8 @@ class PTCellEditor {
       }
 
       // 3) 일반 키 입력 처리
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Enter") {
+      if ((e.isComposing || e.keyCode === 229) && !idleImeEnter) return;
+      if (isEnterEvent) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation?.();

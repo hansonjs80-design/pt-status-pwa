@@ -50,7 +50,9 @@ class PTCellPickers {
   }
 
   handleWriterPickerShortcut(event, rowIdx, cellElement) {
-    if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || this.isAutocompleteOpen()) return false;
+    const isEnter = this.isPlainEnterEvent ? this.isPlainEnterEvent(event) :
+      (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey);
+    if (!isEnter || this.isAutocompleteOpen()) return false;
     event.preventDefault(); event.stopPropagation();
     this.openWriterPicker(rowIdx, cellElement);
     return true;
@@ -84,7 +86,9 @@ class PTCellPickers {
   }
 
   handlePresetPickerShortcut(event, rowIdx, colKey, cellElement) {
-    if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || this.isAutocompleteOpen()) return false;
+    const isEnter = this.isPlainEnterEvent ? this.isPlainEnterEvent(event) :
+      (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey);
+    if (!isEnter || this.isAutocompleteOpen()) return false;
     event.preventDefault(); event.stopPropagation();
     this.openPresetPicker(rowIdx, colKey, cellElement);
     return true;

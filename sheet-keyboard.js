@@ -306,6 +306,15 @@ class PTSheetKeyboard {
     if (target.matches?.(".cell-input-element") && target.dataset?.committed === "true") {
       return true;
     }
+    if (target.matches?.(".cell-input-element.is-armed")) {
+      const cell = target.closest?.(".excel-cell");
+      if (cell?.dataset?.row !== undefined && cell?.dataset?.col) {
+        if ((this.activeCell && (Number(cell.dataset.row) !== this.activeCell.rowIdx || cell.dataset.col !== this.activeCell.colKey)) ||
+            Boolean(this.crossDateSelection || this.selectedRowRange || this.selectedColumnRange)) {
+          return true;
+        }
+      }
+    }
     const overlay = target.closest?.(".modal-overlay");
     if (overlay && (overlay.isConnected === false || overlay.hidden || overlay.style?.display === "none")) {
       return true;
@@ -320,6 +329,14 @@ class PTSheetKeyboard {
   handleGlobalKeyDown(e) {
     if (this._recordsRestorePending) return;
     if (typeof document !== "undefined" && document.documentElement?.classList?.contains?.("clinic-locked")) return;
+    if (this.autocompleteState && (!this.autocompleteState.input?.isConnected ||
+        (typeof document !== "undefined" && document.getElementById && !document.getElementById("cellAutocompleteMenu")))) {
+      this.closeAutocompleteMenu?.();
+    }
+    if (this.genderPickerState && typeof document !== "undefined" && document.getElementById &&
+        !document.getElementById("genderPickerMenu")?.isConnected) {
+      this.closeGenderDropdown?.();
+    }
     if ((this.directHistorySearchKeyHeld || this.historyApplyBlockedKey === "f") && !this.isSearchShortcut(e)) {
       const key = String(e.key || "").toLowerCase();
       if (!e.ctrlKey && !e.metaKey && e.code !== "KeyF" && e.keyCode !== 70 &&
@@ -392,9 +409,15 @@ class PTSheetKeyboard {
     }
     if (this.handleHistoryShortcut(e)) return;
     if (this.fillDrag) {
-      e.preventDefault();
-      if (e.key === "Escape") this.cancelFillDrag();
-      return;
+      const staleFillDrag = this.fillDrag.date !== this.currentDate ||
+        (this.elSheetContainer?.classList && !this.elSheetContainer.classList.contains("is-fill-dragging"));
+      if (staleFillDrag) {
+        this.cancelFillDrag?.();
+      } else {
+        e.preventDefault();
+        if (e.key === "Escape") this.cancelFillDrag();
+        return;
+      }
     }
     // If currently typing in an input/textarea inside a cell or modal
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") {
@@ -487,6 +510,9 @@ class PTSheetKeyboard {
     }
     if (isCtrlOrMeta && !e.shiftKey && !e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
       if (this.jumpToHorizontalContentEdge(e.key === "ArrowRight" ? 1 : -1)) { e.preventDefault(); return; }
+    }
+    if (this.crossDateSelection && Array.isArray(this.crossDateResults) && this.crossDateResults.length === 0) {
+      this.clearCrossDateSelection?.();
     }
     if (this.crossDateSelection && e.key !== "Escape") {
       const selection = this.crossDateSelection;
@@ -851,10 +877,13 @@ class PTSheetKeyboard {
     }
 
     // 15) Arrow Keys Navigation (위/아래/좌/우 셀 이동)
+    const outsideInteractiveOverlay = !e.target?.matches?.("input, textarea, select, [contenteditable='true']") &&
+      !e.target?.closest?.(".modal-overlay, dialog, #dateCalendar, #columnTypographyMenu, #fontColorMenu, #excelContextMenu, #genderPickerMenu, #cellAutocompleteMenu");
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(effectiveNavKey) &&
         !this.activeCell && !this.crossDateSelection && !this.selectedRowRange &&
         !isCtrlOrMeta && !e.altKey && this.elTableBody &&
-        (!e.target || e.target === this.elSheetContainer || e.target === document.body || e.target?.closest?.("#sheetContainer"))) {
+        (!e.target || e.target === this.elSheetContainer || e.target === document.body ||
+         e.target?.closest?.("#sheetContainer") || outsideInteractiveOverlay)) {
       const colOrder = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote"];
       const rows = this.getCurrentRows();
       const rowIdx = Math.max(0, Math.min(Math.max(0, rows.length - 1), this.selectedRange?.minRow ?? this.selectedRowIdx ?? 0));
@@ -928,14 +957,35 @@ class PTSheetKeyboard {
     if (this.activeCell && !isCtrlOrMeta && !e.altKey && (e.key.length === 1 || e.key === "Process" || e.keyCode === 229)) {
       const { rowIdx, colKey } = this.activeCell;
       if (colKey !== "gender") {
-        const cellEl = document.querySelector(`.excel-cell[data-row="${rowIdx}"][data-col="${colKey}"]`);
+        const cellEl = this.elTableBody?.querySelector?.(`[data-row="${rowIdx}"][data-col="${colKey}"]`) ||
+          document.querySelector(`.excel-cell[data-row="${rowIdx}"][data-col="${colKey}"]`);
         if (cellEl) {
           cellEl.querySelectorAll?.('input[data-committed="true"]').forEach(el => el.remove?.());
           const existingInput = cellEl.querySelector("input");
-          if (!existingInput) {
-            this.startInlineEdit(rowIdx, colKey, cellEl);
+          const fromSheetOrBody = !e.target?.matches?.(".cell-input-element");
+          const printableKey = !e.isComposing && e.keyCode !== 229 && e.key.length === 1 && !["Process", "Unidentified"].includes(e.key);
+          if (!existingInput || existingInput.classList?.contains?.("is-armed")) {
+            this.startInlineEdit(rowIdx, colKey, cellEl, false);
           } else if (document.activeElement !== existingInput) {
             existingInput.focus({ preventScroll: true });
+          }
+          if (fromSheetOrBody && printableKey) {
+            const editor = cellEl.querySelector("input");
+            if (editor && !editor.classList?.contains?.("is-armed")) {
+              e.preventDefault();
+              if (editor._koreanNameOnly && /^[a-zA-Z]$/.test(e.key)) {
+                editor._engKorPrefix = "";
+                editor._engKorSuffix = "";
+                editor._engKorBuffer = e.key;
+                const converted = this.convertEngToHangul ? this.convertEngToHangul(e.key) : e.key;
+                editor.value = converted;
+                editor.setSelectionRange?.(converted.length, converted.length);
+              } else {
+                editor.value = e.key;
+                editor.setSelectionRange?.(e.key.length, e.key.length);
+              }
+              editor.dispatchEvent?.(typeof Event === "function" ? new Event("input", { bubbles: true }) : { type: "input", bubbles: true });
+            }
           }
         }
       }

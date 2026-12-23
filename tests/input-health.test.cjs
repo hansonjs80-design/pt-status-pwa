@@ -62,7 +62,10 @@ test('automatic recovery yields to a new selection, date, dialog, editor or comp
   app.isBlockingModalOpen = () => false;
   app.isCellInteractionActive = () => false;
   app.elTableBody = {querySelector: () => null};
-  app.restoreSelectedCellInput = () => { restored++; };
+  app.restoreSelectedCellInput = () => {
+    restored++;
+    doc.activeElement = { closest: () => ({ dataset: { col: 'name', row: '2' } }) };
+  };
   health.checkFocus();
   app.activeCell = {...app.activeCell};
   resume();
@@ -103,4 +106,58 @@ test('manual recovery leaves a range or paste transaction intact', () => {
   app._isPasting = true;
   assert.equal(health.recover(app.activeCell,app.currentDate,true),false);
   assert.equal(app.guardNextCellInput,true);
+});
+
+test('automatic recovery ignores committed inputs, restores sheet focus for multi-cell/row selections, and listens to mouseup/keydown/dialog close', () => {
+  const {context,app,health} = setup();
+  const doc = context.document;
+  const docEvents = {};
+  doc.addEventListener = (type, fn) => { docEvents[type] = fn; };
+  let resume, sheetFocused = 0, restored = 0;
+  context.requestAnimationFrame = callback => { resume = callback; return 1; };
+  doc.hasFocus = () => true;
+  doc.body = {};
+  doc.activeElement = doc.body;
+  app.currentDate = '2026-12-23';
+  app.isBlockingModalOpen = () => false;
+  app.isCellInteractionActive = () => false;
+  app.elSheetContainer = { focus() { sheetFocused++; doc.activeElement = app.elSheetContainer; } };
+  let queriedSelector = '';
+  app.elTableBody = {
+    querySelector(sel) { queriedSelector = sel; return null; },
+  };
+  app.restoreSelectedCellInput = () => {
+    restored++;
+    doc.activeElement = { closest: () => ({ dataset: { col: 'name', row: '2' } }) };
+  };
+
+  // Re-start with a fresh instance so new document listeners are captured
+  const h2 = new context.Health(app);
+  h2.start();
+  assert.equal(typeof docEvents.mouseup, 'function', 'input-health must monitor mouseup when focus is on body');
+  assert.equal(typeof docEvents.keydown, 'function', 'input-health must monitor keydown when focus is on body');
+  assert.equal(typeof docEvents.close, 'function', 'input-health must monitor dialog close');
+
+  // 1. Committed residue query selector must exclude [data-committed="true"]
+  assert.equal(h2.recover(app.activeCell, app.currentDate, false), true);
+  assert.ok(queriedSelector.includes(':not([data-committed="true"])'), 'recover must ignore committed inputs');
+  assert.equal(restored, 1);
+
+  // 2. Automatic recovery for row/range selection focuses sheet container without breaking manual=false contract
+  doc.activeElement = doc.body;
+  app.selectedRowRange = { minRow: 0, maxRow: 2 };
+  assert.equal(h2.recover(app.activeCell, app.currentDate, false), true);
+  assert.equal(sheetFocused, 1, 'automatic recovery must return focus from body to sheet container for row selections');
+
+  // 3. keydown on body schedules focus check
+  doc.activeElement = doc.body;
+  docEvents.keydown({});
+  resume();
+  assert.equal(sheetFocused, 2, 'keydown while body is focused must schedule and execute recovery');
+
+  // 4. dialog close triggers focus check
+  doc.activeElement = doc.body;
+  docEvents.close({ target: { tagName: 'DIALOG' } });
+  resume();
+  assert.equal(sheetFocused, 3, 'closing a dialog with focus left on body must recover sheet focus');
 });

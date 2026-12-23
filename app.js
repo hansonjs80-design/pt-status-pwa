@@ -272,8 +272,9 @@ class PTApp {
       this.visitNameState.set(row, hasName);
       this.visitTimeState.set(row, String(row.visitTime ?? ""));
     }
-    if (recordHistory && !this.isEditingCell()) this.captureHistory();
-    this.updateHistoryButtons();
+    const captured = Boolean(recordHistory && !this.isEditingCell());
+    if (captured) this.captureHistory();
+    this.updateHistoryButtons(captured ? false : undefined);
     const date = this.currentDate;
     this.pendingSyncDates?.add(date);
     return this.persistDataStore().then(() => {
@@ -344,11 +345,15 @@ class PTApp {
 
   isCellInteractionActive() {
     const pointerSelecting = Boolean(
-      (this.isSelectingRange || this.isSelectingCrossDate || this.isSelectingRows || this._isRowDragging || this.fillDrag) &&
+      (this.isSelectingRange || this.isSelectingCrossDate || this.isSelectingRows || this._isRowDragging ||
+       (this.fillDrag && this.fillDrag.date === this.currentDate)) &&
       this._sheetPointerDownAt &&
       Date.now() - this._sheetPointerDownAt < 1500
     );
-    return pointerSelecting || Boolean(this.genderPickerState) || this.isEditingCell() || this.isSearchDialogOpen() ||
+    const hasGenderPicker = Boolean(this.genderPickerState) &&
+      (typeof document === 'undefined' || typeof document.getElementById !== 'function' ||
+       Boolean(document.getElementById('genderPickerMenu')?.isConnected));
+    return pointerSelecting || hasGenderPicker || this.isEditingCell() || this.isSearchDialogOpen() ||
       (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')?.open === true);
   }
 
@@ -1219,14 +1224,41 @@ class PTApp {
   }
 
   getNewPatientRowFlags(rows) {
-    const names = new Set(), charts = new Set();
     const identity = row => [String(row?.name ?? "").trim().toLowerCase(), String(row?.chartNo ?? "").trim().toLowerCase()];
-    const remember = ([name, chart]) => { if (name) names.add(name); if (chart) charts.add(chart); };
-    // Scan prior dates once per repaint, instead of once for every visible row.
-    for (const [date, records] of Object.entries(this.getSearchDataStore())) {
-      if (date >= this.currentDate || !Array.isArray(records)) continue;
-      for (const row of records) remember(identity(row));
+    const localPastSignature = Object.entries(this.dataStore || {})
+      .filter(([date, records]) => date < this.currentDate && Array.isArray(records))
+      .map(([date, records]) => `${date}:${records.length}`).sort().join('|');
+    const cache = this._newPatientPastIndex;
+    let names, charts;
+    const cacheValid = cache &&
+      cache.currentDate === this.currentDate &&
+      cache.generation === (this.autocompleteHistoryGeneration || 0) &&
+      cache.dataStore === this.dataStore &&
+      cache.cloudSearchHistory === this.cloudSearchHistory &&
+      cache.localPastSignature === localPastSignature;
+    if (cacheValid) {
+      names = new Set(cache.names);
+      charts = new Set(cache.charts);
+    } else {
+      names = new Set();
+      charts = new Set();
+      const rememberPast = ([name, chart]) => { if (name) names.add(name); if (chart) charts.add(chart); };
+      // Scan prior dates once per repaint, instead of once for every visible row.
+      for (const [date, records] of Object.entries(this.getSearchDataStore())) {
+        if (date >= this.currentDate || !Array.isArray(records)) continue;
+        for (const row of records) rememberPast(identity(row));
+      }
+      this._newPatientPastIndex = {
+        currentDate: this.currentDate,
+        generation: this.autocompleteHistoryGeneration || 0,
+        dataStore: this.dataStore,
+        cloudSearchHistory: this.cloudSearchHistory,
+        localPastSignature,
+        names: new Set(names),
+        charts: new Set(charts),
+      };
     }
+    const remember = ([name, chart]) => { if (name) names.add(name); if (chart) charts.add(chart); };
     return rows.map(row => {
       const [name, chart] = identity(row);
       const isNew = Boolean(name || chart) && !(name && names.has(name)) && !(chart && charts.has(chart));

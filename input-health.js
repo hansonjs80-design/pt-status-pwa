@@ -86,12 +86,25 @@ class PTInputHealth {
       input.focus({preventScroll:true});
       if (document.activeElement !== input) return false;
     } else {
+      const hasMultiSelection = Boolean(
+        app.selectedCellSet || app.crossDateSelection || app.selectedColumnRange || app.selectedRowRange ||
+        (app.selectedRange && (app.selectedRange.minRow !== app.selectedRange.maxRow ||
+          app.selectedRange.minCol !== app.selectedRange.maxCol))
+      );
+      if (hasMultiSelection) {
+        if (!manual && focused === document.body && !app._isPasting &&
+            !app.isCellInteractionActive() && !app.isBlockingModalOpen() &&
+            !app.elTableBody.querySelector('.cell-input-element:not(.is-armed):not([data-committed="true"])')) {
+          app.elSheetContainer?.focus?.({preventScroll:true});
+          if (document.activeElement !== app.elSheetContainer) return false;
+          this.record('restored');
+          return true;
+        }
+        return false;
+      }
       if (!selected || !PTInputHealth.columns.includes(selected.colKey) ||
-          app.selectedCellSet || app.crossDateSelection || app.selectedColumnRange || app.selectedRowRange ||
           app._isPasting || app.isCellInteractionActive() || app.isBlockingModalOpen() ||
-          app.elTableBody.querySelector('.cell-input-element:not(.is-armed)') ||
-          (app.selectedRange && (app.selectedRange.minRow !== app.selectedRange.maxRow ||
-            app.selectedRange.minCol !== app.selectedRange.maxCol))) return false;
+          app.elTableBody.querySelector('.cell-input-element:not(.is-armed):not([data-committed="true"])')) return false;
       if (app.autocompleteState && !app.autocompleteState.input?.isConnected) app.closeAutocompleteMenu();
       if (app.autocompleteState) return false;
       if (manual) {
@@ -123,7 +136,9 @@ class PTInputHealth {
       if (prompt !== app.isSearchDialogOpen() || request !== app.searchPromptRequestId ||
           selected !== app.activeCell || date !== app.currentDate ||
           document.hidden || !document.hasFocus() || document.activeElement !== document.body) return;
-      if (!prompt && (!selected || app.isBlockingModalOpen() || app.crossDateSelection)) return;
+      const hasAnySelection = Boolean(selected || app.crossDateSelection || app.selectedRowRange ||
+        app.selectedColumnRange || app.selectedRange || app.selectedCellSet);
+      if (!prompt && (!hasAnySelection || app.isBlockingModalOpen())) return;
       this.record('lost');
       try { this.recover(selected, date); } catch (_) { this.record('error'); }
     });
@@ -140,6 +155,15 @@ class PTInputHealth {
     document.addEventListener('blur', event => {
       if (!event.relatedTarget && (event.target === this.app.elSearchPromptInput ||
           event.target?.matches?.('.cell-input-element'))) this.checkFocus();
+    }, true);
+    document.addEventListener('mouseup', () => {
+      if (document.activeElement === document.body && !this.app.isBlockingModalOpen?.()) this.checkFocus();
+    }, true);
+    document.addEventListener('keydown', () => {
+      if (document.activeElement === document.body && !this.app.isBlockingModalOpen?.()) this.checkFocus();
+    }, true);
+    document.addEventListener('close', event => {
+      if (event.target?.tagName === 'DIALOG') this.checkFocus();
     }, true);
     window.addEventListener('error', event => {
       const file = String(event.filename || '').split('/').pop().split('?')[0].replace(/\.js$/, '');

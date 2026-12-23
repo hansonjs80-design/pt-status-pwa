@@ -539,6 +539,10 @@ class PTAppEvents {
       this.releaseEditorNavigationKey?.(e);
     });
     document.addEventListener("mousedown", (e) => {
+      if (this.fillDrag || this.isSelectingRange || this.isSelectingRows ||
+          this.isSelectingCrossDate || this._isRowDragging || this.columnDragAnchor) {
+        this.cancelSheetPointerInteraction?.();
+      }
       this.recentPasteNavigation = null;
       this.directHistorySearchKeyHeld = false;
       this.directHistorySearchKeyHeldUntil = 0;
@@ -555,7 +559,9 @@ class PTAppEvents {
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
     this.initCellWindowFocus();
     document.addEventListener('close', event => {
-      if (event.target?.tagName !== 'DIALOG' || !this.cloudPullDeferred || !this.supabaseClient ||
+      if (event.target?.tagName !== 'DIALOG') return;
+      this.inputHealth?.checkFocus?.();
+      if (!this.cloudPullDeferred || !this.supabaseClient ||
           this.pendingSyncDates?.has(this.currentDate) || this.isCellInteractionActive()) return;
       this.cloudPullDeferred = false;
       void this.pullFromCloud(this.currentDate, false, { checkVersion: true });

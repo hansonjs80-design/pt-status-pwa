@@ -1,7 +1,14 @@
 // In-cell completion is a visual overlay; candidate text never enters the native input.
 class PTCellInputTools {
+  isPlainEnterEvent(event) {
+    if (!event || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    return event.key === 'Enter' ||
+      (['Process', 'Unidentified'].includes(event.key) &&
+       (event.code === 'Enter' || event.code === 'NumpadEnter' || event.keyCode === 13 || event.which === 13));
+  }
+
   handleSelectedTextCellEnter(event) {
-    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+    if (!this.isPlainEnterEvent(event) ||
         !['no','chartNo','name','part','memo','specialNote'].includes(this.activeCell?.colKey)) return false;
     const {rowIdx,colKey} = this.activeCell;
     const cell = this.elTableBody.querySelector(`[data-row="${rowIdx}"][data-col="${colKey}"]`);
@@ -14,7 +21,7 @@ class PTCellInputTools {
   }
 
   handleEmptyCellEnter(event, armedInput = null) {
-    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !this.activeCell) return false;
+    if (!this.isPlainEnterEvent(event) || !this.activeCell) return false;
     const { rowIdx, colKey } = this.activeCell;
     // Dedicated Enter handlers open picker options or activate special-note editing.
     if (['gender', 'writer', 'prescription', 'extra', 'specialNote'].includes(colKey)) return false;
