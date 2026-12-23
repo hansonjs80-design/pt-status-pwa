@@ -642,23 +642,23 @@ class PTDeviceLayout {
     };
 
     const endResize = () => {
-      if (activeTh) {
-        const key = activeColKey;
-        const finalWidth = parseFloat(activeTh.style.width) || activeTh.offsetWidth;
-        // 포인터 캡처 해제
-        if (activeResizer && activePointerId >= 0) {
-          try { activeResizer.releasePointerCapture(activePointerId); } catch (_) {}
-        }
-        activeResizer?.classList.remove?.("resizing");
-        activeResizer = null;
-        activeTh = null;
-        activeColKey = null;
-        activePointerId = -1;
+      const hadActive = Boolean(activeTh);
+      const key = activeColKey;
+      const finalWidth = activeTh ? (parseFloat(activeTh.style.width) || activeTh.offsetWidth) : 0;
+      if (activeResizer && activePointerId >= 0) {
+        try { activeResizer.releasePointerCapture(activePointerId); } catch (_) {}
+      }
+      activeResizer?.classList.remove?.("resizing");
+      activeResizer = null;
+      activeTh = null;
+      activeColKey = null;
+      activePointerId = -1;
+      if (hadActive || document.body?.style?.cursor === "col-resize") {
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
-        // 드래그 종료 시점에 최종 너비를 모든 저장소에 즉시 확정 저장
-        if (key) this.saveColumnWidth(key, finalWidth);
       }
+      // 드래그 종료 시점에 최종 너비를 모든 저장소에 즉시 확정 저장
+      if (hadActive && key && finalWidth > 0) this.saveColumnWidth(key, finalWidth);
     };
     this.endColumnResize = endResize;
 
@@ -668,11 +668,19 @@ class PTDeviceLayout {
         e.preventDefault();
         e.stopPropagation();
         activePointerId = e.pointerId;
-        // setPointerCapture: 마우스가 리사이저 밖으로 빠르게 벗어나도 pointermove/pointerup 수신 보장
-        try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
         startResize(e.target, e.clientX);
+        if (activeTh) {
+          // setPointerCapture: 마우스가 리사이저 밖으로 빠르게 벗어나도 pointermove/pointerup 수신 보장
+          try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
+        } else {
+          activePointerId = -1;
+        }
       }
     });
+
+    document.addEventListener("lostpointercapture", (e) => {
+      if (activeResizer && e.target === activeResizer) endResize();
+    }, true);
 
     document.addEventListener("pointermove", (e) => {
       if (activeTh) {

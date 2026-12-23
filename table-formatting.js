@@ -1433,7 +1433,12 @@ class PTTableFormatting {
       const rowIndex = Number(history ? cell.dataset.crossIdx : cell.dataset.row), key = history ? 'specialNote' : cell.dataset.col;
       const historyEdit = history ? this.createHistoryNoteEdit(rowIndex) : null;
       const row = historyEdit?.row || this.getCurrentRows()[rowIndex], text = String(row?.[key] ?? '');
-      if (!text || key === 'visitTime') return;
+      if (!text || key === 'visitTime') {
+        this.setHighlightBrush(null);
+        if (!history && key && key !== 'visitTime') this.selectCell?.(rowIndex, key, cell, false);
+        else if (history) this.selectCrossDateCell?.(rowIndex, 9, false);
+        return;
+      }
       const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
       const chars = [];
       while (walker.nextNode()) {
@@ -1445,7 +1450,12 @@ class PTTableFormatting {
           chars.push({ left: rect.left, right: rect.right });
         }
       }
-      if (!chars.length) return;
+      if (!chars.length) {
+        this.setHighlightBrush(null);
+        if (!history && key && key !== 'visitTime') this.selectCell?.(rowIndex, key, cell, false);
+        else if (history) this.selectCrossDateCell?.(rowIndex, 9, false);
+        return;
+      }
       const offset = this.getCellFormatting(row, key, 'textAlign') === 'left' ? text.length - text.trimStart().length : 0;
       const indexAt = x => {
         let index = chars.findIndex(rect => x < (rect.left + rect.right) / 2);
@@ -1476,7 +1486,14 @@ class PTTableFormatting {
       };
       const finish = e => {
         if (e.pointerId !== event.pointerId) return;
-        move(e); cleanup(); this.commitHighlightStroke(stroke, end);
+        move(e); cleanup();
+        if (Math.min(stroke.start, end) === Math.max(stroke.start, end)) {
+          this.setHighlightBrush(null);
+          if (!history && key && key !== 'visitTime') this.selectCell?.(rowIndex, key, cell, false);
+          else if (history) this.selectCrossDateCell?.(rowIndex, 9, false);
+          return;
+        }
+        this.commitHighlightStroke(stroke, end);
       };
       this.cancelHighlightStroke?.(); this.cancelHighlightStroke = cleanup;
       document.addEventListener('pointermove', move, true); document.addEventListener('pointerup', finish, true);

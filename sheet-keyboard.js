@@ -329,6 +329,7 @@ class PTSheetKeyboard {
   handleGlobalKeyDown(e) {
     if (this._recordsRestorePending) return;
     if (typeof document !== "undefined" && document.documentElement?.classList?.contains?.("clinic-locked")) return;
+    this.clearStaleWorkspaceInert?.();
     if (this.autocompleteState && (!this.autocompleteState.input?.isConnected ||
         (typeof document !== "undefined" && document.getElementById && !document.getElementById("cellAutocompleteMenu")))) {
       this.closeAutocompleteMenu?.();
@@ -701,6 +702,43 @@ class PTSheetKeyboard {
 
     // 10) Clear Contents (Delete / Backspace)
     if (e.key === "Delete" || e.key === "Backspace") {
+      if (this.highlightBrushColor) this.setHighlightBrush?.(null);
+      if (e.key === "Backspace" && !isCtrlOrMeta && !e.altKey && this.activeCell &&
+          !this.crossDateSelection && !this.selectedRowRange && !this.selectedColumnRange && !this.selectedCellSet &&
+          (!this.selectedRange || (this.selectedRange.minRow === this.selectedRange.maxRow &&
+            this.selectedRange.minCol === this.selectedRange.maxCol))) {
+        const { rowIdx, colKey } = this.activeCell;
+        const cellEl = this.elTableBody?.querySelector?.(`[data-row="${rowIdx}"][data-col="${colKey}"]`) ||
+          (typeof document !== "undefined" ? document.querySelector?.(`.excel-cell[data-row="${rowIdx}"][data-col="${colKey}"]`) : null);
+        const liveEditor = cellEl?.querySelector?.('input:not(.is-armed):not([data-committed="true"])');
+        if (liveEditor && liveEditor.isConnected !== false) {
+          e.preventDefault();
+          if (typeof document !== "undefined" && document.activeElement !== liveEditor) {
+            liveEditor.focus?.({ preventScroll: true });
+          }
+          if (liveEditor._engKorBuffer) {
+            liveEditor._engKorBuffer = liveEditor._engKorBuffer.slice(0, -1);
+            const converted = this.convertEngToHangul ? this.convertEngToHangul(liveEditor._engKorBuffer) : liveEditor._engKorBuffer;
+            liveEditor.value = (liveEditor._engKorPrefix || "") + converted + (liveEditor._engKorSuffix || "");
+            const caret = (liveEditor._engKorPrefix || "").length + converted.length;
+            liveEditor.setSelectionRange?.(caret, caret);
+            if (!liveEditor._engKorBuffer) this.clearKoreanKeyBuffer?.(liveEditor);
+          } else {
+            const start = liveEditor.selectionStart ?? liveEditor.value.length;
+            const end = liveEditor.selectionEnd ?? start;
+            if (start !== end) {
+              liveEditor.value = liveEditor.value.slice(0, start) + liveEditor.value.slice(end);
+              liveEditor.setSelectionRange?.(start, start);
+            } else if (start > 0) {
+              liveEditor.value = liveEditor.value.slice(0, start - 1) + liveEditor.value.slice(end);
+              liveEditor.setSelectionRange?.(start - 1, start - 1);
+            }
+          }
+          this.rememberCellKeyValue?.(liveEditor);
+          liveEditor.dispatchEvent?.(typeof Event === "function" ? new Event("input", { bubbles: true }) : { type: "input", bubbles: true });
+          return;
+        }
+      }
       e.preventDefault();
       this.clearSelection();
       return;
@@ -806,6 +844,20 @@ class PTSheetKeyboard {
 
     // 13) Enter / Shift+Enter -> Move Down / Up
     if (e.key === "Enter" && this.activeCell) {
+      if (this.highlightBrushColor) this.setHighlightBrush?.(null);
+      if (!e.shiftKey && !isCtrlOrMeta && !e.altKey) {
+        const { rowIdx, colKey } = this.activeCell;
+        const cellEl = this.elTableBody?.querySelector?.(`[data-row="${rowIdx}"][data-col="${colKey}"]`);
+        const liveEditor = cellEl?.querySelector?.('input:not(.is-armed):not([data-committed="true"])');
+        if (liveEditor && liveEditor.isConnected !== false) {
+          e.preventDefault();
+          if (typeof liveEditor.commitAutocompleteValue === "function") liveEditor.commitAutocompleteValue();
+          else liveEditor.blur?.();
+          this.selectAutocompleteRightCell?.(rowIdx, colKey);
+          this.focusSelectedCellEditor?.();
+          return;
+        }
+      }
       e.preventDefault();
       const nextRow = this.activeCell.rowIdx + (e.shiftKey ? -1 : 1);
       this.navigateCell(Math.max(0, nextRow), this.activeCell.colKey);
@@ -814,6 +866,7 @@ class PTSheetKeyboard {
 
     // 14) Tab / Shift+Tab -> Move Next / Prev Column
     if (e.key === "Tab" && this.activeCell) {
+      if (this.highlightBrushColor) this.setHighlightBrush?.(null);
       e.preventDefault();
       this.navigateCol(this.activeCell.rowIdx, this.activeCell.colKey, e.shiftKey ? -1 : 1);
       return;
@@ -899,6 +952,7 @@ class PTSheetKeyboard {
       }
     }
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(effectiveNavKey) && this.activeCell) {
+      if (this.highlightBrushColor) this.setHighlightBrush?.(null);
       e.preventDefault();
       const colOrder = ["no", "gender", "chartNo", "name", "part", "prescription", "extra", "writer", "memo", "specialNote"];
       const from = e.shiftKey && this.selectedRange && this.rangeEnd && !this.selectedRowRange
@@ -957,14 +1011,17 @@ class PTSheetKeyboard {
     if (this.activeCell && !isCtrlOrMeta && !e.altKey && (e.key.length === 1 || e.key === "Process" || e.keyCode === 229)) {
       const { rowIdx, colKey } = this.activeCell;
       if (colKey !== "gender") {
+        if (this.highlightBrushColor) this.setHighlightBrush?.(null);
         const cellEl = this.elTableBody?.querySelector?.(`[data-row="${rowIdx}"][data-col="${colKey}"]`) ||
           document.querySelector(`.excel-cell[data-row="${rowIdx}"][data-col="${colKey}"]`);
         if (cellEl) {
           cellEl.querySelectorAll?.('input[data-committed="true"]').forEach(el => el.remove?.());
           const existingInput = cellEl.querySelector("input");
+          const wasEditing = Boolean(existingInput && !existingInput.classList?.contains?.("is-armed"));
           const fromSheetOrBody = !e.target?.matches?.(".cell-input-element");
-          const printableKey = !e.isComposing && e.keyCode !== 229 && e.key.length === 1 && !["Process", "Unidentified"].includes(e.key);
-          if (!existingInput || existingInput.classList?.contains?.("is-armed")) {
+          const printableKey = !e.isComposing && e.keyCode !== 229 && e.key.length === 1 &&
+            !["Process", "Unidentified"].includes(e.key) && !this.isHangulToggleKeyEvent?.(e);
+          if (!wasEditing) {
             this.startInlineEdit(rowIdx, colKey, cellEl, false);
           } else if (document.activeElement !== existingInput) {
             existingInput.focus({ preventScroll: true });
@@ -973,16 +1030,52 @@ class PTSheetKeyboard {
             const editor = cellEl.querySelector("input");
             if (editor && !editor.classList?.contains?.("is-armed")) {
               e.preventDefault();
-              if (editor._koreanNameOnly && /^[a-zA-Z]$/.test(e.key)) {
-                editor._engKorPrefix = "";
-                editor._engKorSuffix = "";
-                editor._engKorBuffer = e.key;
-                const converted = this.convertEngToHangul ? this.convertEngToHangul(e.key) : e.key;
-                editor.value = converted;
-                editor.setSelectionRange?.(converted.length, converted.length);
+              const useSoftwareHangul = Boolean(
+                editor._koreanNameOnly ||
+                (this.isKoreanPreferredColumn?.(colKey) && !this.usesNativeCellInput?.() && editor._inputLanguage !== "eng")
+              );
+              if (!wasEditing) {
+                this.clearKoreanKeyBuffer?.(editor);
+                editor.value = "";
+                editor.setSelectionRange?.(0, 0);
+              } else if (editor._engKorBuffer) {
+                const bufPrefix = editor._engKorPrefix || "";
+                const bufSuffix = editor._engKorSuffix || "";
+                const bufConverted = this.convertEngToHangul ? this.convertEngToHangul(editor._engKorBuffer) : editor._engKorBuffer;
+                if (editor.value !== bufPrefix + bufConverted + bufSuffix ||
+                    (editor.selectionStart != null && editor.selectionStart !== bufPrefix.length + bufConverted.length) ||
+                    (editor.selectionEnd != null && editor.selectionEnd !== editor.selectionStart)) {
+                  this.clearKoreanKeyBuffer?.(editor);
+                }
+              }
+              if (useSoftwareHangul && /^[a-zA-Z]$/.test(e.key)) {
+                if (!editor._engKorBuffer) {
+                  const start = editor.selectionStart ?? editor.value.length;
+                  const end = editor.selectionEnd ?? start;
+                  editor._engKorPrefix = editor.value.slice(0, start);
+                  editor._engKorSuffix = editor.value.slice(end);
+                }
+                editor._engKorBuffer = (editor._engKorBuffer || "") + e.key;
+                const converted = this.convertEngToHangul ? this.convertEngToHangul(editor._engKorBuffer) : editor._engKorBuffer;
+                editor.value = (editor._engKorPrefix || "") + converted + (editor._engKorSuffix || "");
+                const caret = (editor._engKorPrefix || "").length + converted.length;
+                editor.setSelectionRange?.(caret, caret);
+                this.rememberCellKeyValue?.(editor);
               } else {
-                editor.value = e.key;
-                editor.setSelectionRange?.(e.key.length, e.key.length);
+                this.clearKoreanKeyBuffer?.(editor);
+                const start = editor.selectionStart ?? editor.value.length;
+                const end = editor.selectionEnd ?? start;
+                const before = editor.value.slice(0, start) + e.key;
+                const after = editor.value.slice(end);
+                if (colKey !== "writer" && /^[\u3131-\u318E]$/.test(e.key) && typeof this.assembleHangul === "function") {
+                  const assembledBefore = this.assembleHangul(before);
+                  editor.value = assembledBefore + after;
+                  editor.setSelectionRange?.(assembledBefore.length, assembledBefore.length);
+                } else {
+                  editor.value = before + after;
+                  editor.setSelectionRange?.(before.length, before.length);
+                }
+                this.rememberCellKeyValue?.(editor);
               }
               editor.dispatchEvent?.(typeof Event === "function" ? new Event("input", { bubbles: true }) : { type: "input", bubbles: true });
             }

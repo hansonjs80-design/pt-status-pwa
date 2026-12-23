@@ -4195,6 +4195,233 @@ test('v524: direct typing on focused sheet captures first char and arrow keys re
   assert.deepEqual(recovered, { r: 0, c: 'memo' }, 'arrow key from toolbar button must recover sheet cell selection when activeCell is null');
 });
 
+test('name cell never overwrites 1 alternating Korean/English char when focus is stuck on body or forced-correction 1-jamo rules exist, and clears stale inert / highlight brush click blocks', () => {
+  const docListeners = new Map();
+  const sheetListeners = new Map();
+  const workspace = { inert: true };
+  const appShell = { inert: true, contains: () => false };
+  const doc = {
+    activeElement: null,
+    hidden: false,
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    documentElement: { classList: { contains: () => false } },
+    querySelector: (sel) => {
+      if (sel === '.excel-app') return appShell;
+      if (sel.includes('data-col="name"')) return cellName;
+      if (sel.includes('data-col="part"')) return cellPart;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel.includes('.excel-workspace')) return [workspace];
+      return [];
+    },
+    getElementById: () => null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener() {},
+  };
+  doc.body = makeElement('body', doc);
+  doc.body.style = { cursor: '', userSelect: '' };
+  doc.createElement = (tag) => {
+    const el = makeElement(tag, doc);
+    const origFocus = el.focus.bind(el);
+    el.focus = (opts) => {
+      // Simulate real Chromium inert behavior: focus() is a no-op while workspace.inert === true
+      if (workspace.inert || appShell.inert) return;
+      origFocus(opts);
+    };
+    return el;
+  };
+
+  const sheet = makeElement('div', doc);
+  sheet.id = 'sheetContainer';
+  sheet.contains = (target) => target === sheet || target === cellName || target === cellPart;
+  sheet.addEventListener = (type, fn) => {
+    if (!sheetListeners.has(type)) sheetListeners.set(type, []);
+    sheetListeners.get(type).push(fn);
+  };
+  const origSheetFocus = sheet.focus.bind(sheet);
+  sheet.focus = (opts) => {
+    if (workspace.inert || appShell.inert) return;
+    origSheetFocus(opts);
+  };
+
+  const makeCell = (row, col) => {
+    const cell = makeElement('td', doc);
+    cell.dataset.row = String(row);
+    cell.dataset.col = col;
+    cell.classList.add('excel-cell');
+    cell.closest = (sel) => (sel.includes('.excel-cell') || sel.includes('td.excel-cell')) ? cell : (sel === '#sheetContainer' ? sheet : null);
+    const origAppend = cell.appendChild.bind(cell);
+    cell.appendChild = (child) => {
+      const res = origAppend(child);
+      child.parentElement = cell;
+      child.isConnected = true;
+      child.matches = (sel) => sel.includes('.cell-input-element') && (!sel.includes(':not(.is-armed)') || !child.classList.contains('is-armed'));
+      child.closest = (sel) => sel.includes('.excel-cell') ? cell : (sel === '#sheetContainer' ? sheet : null);
+      child.remove = () => {
+        child.isConnected = false;
+        const idx = cell.children.indexOf(child);
+        if (idx >= 0) cell.children.splice(idx, 1);
+      };
+      return res;
+    };
+    cell.querySelector = (sel) => {
+      if (sel.startsWith('input')) {
+        return cell.children.find(c => {
+          if (c.tagName !== 'INPUT') return false;
+          if (sel.includes(':not(.is-armed)') && c.classList.contains('is-armed')) return false;
+          if (sel.includes(':not([data-committed="true"])') && c.dataset.committed === 'true') return false;
+          return true;
+        }) || null;
+      }
+      return null;
+    };
+    cell.querySelectorAll = (sel) => {
+      if (sel === 'input[data-committed="true"]') {
+        return cell.children.filter(c => c.tagName === 'INPUT' && c.dataset.committed === 'true');
+      }
+      return [];
+    };
+    return cell;
+  };
+  const cellName = makeCell(0, 'name');
+  const cellPart = makeCell(0, 'part');
+
+  const storage = new Map();
+  const ctx = vm.createContext({
+    document: doc,
+    window: { addEventListener() {}, removeEventListener() {}, getComputedStyle: () => ({ display: 'block', font: '13px sans-serif', letterSpacing: '0px', paddingLeft: '0', paddingRight: '0', textAlign: 'left' }) },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', platform: 'Win32' },
+    NodeFilter: { SHOW_TEXT: 4 },
+    localStorage: {
+      getItem: (k) => storage.has(k) ? storage.get(k) : null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout, clearTimeout, Event: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
+    console, Date, Math, Object, Array, String, Number, Boolean, Set, Map, WeakMap, JSON, RegExp, Error, Promise,
+    encodeURIComponent, decodeURIComponent, parseFloat, isNaN, isFinite,
+  });
+  ctx.window.document = doc;
+  vm.runInContext(source + '\nglobalThis.PTApp = PTApp;', ctx);
+  const app = Object.create(ctx.PTApp.prototype);
+  const rows = [{ no: '1', gender: '', chartNo: '', name: '', part: '허리', prescription: '', extra: '', writer: '', memo: '', specialNote: '' }];
+  Object.assign(app, {
+    _recordsRestorePending: false,
+    currentDate: '2026-12-23',
+    dataStore: { '2026-12-23': rows },
+    elTableBody: {
+      contains: (el) => el === cellName || el === cellPart,
+      querySelector: (sel) => sel.includes('name') ? cellName : (sel.includes('part') ? cellPart : null),
+      querySelectorAll: () => [],
+    },
+    elSheetContainer: sheet,
+    elFormulaInput: makeElement('input', doc),
+    elSearchInput: makeElement('input', doc),
+    activeCell: { rowIdx: 0, colKey: 'name' },
+    getCurrentRows: () => rows,
+    saveDataStore() {},
+    debounceSaveDataStore() {},
+    loadSearchHistory: async () => {},
+    initMemoInput() {},
+    refreshEditorTextColors() {},
+    updateInlineAutocompletePreview() {},
+    refreshNativeLanguagePreview() {},
+    applyCellFormatting() {},
+    renderColoredText() {},
+    updateEditorTextColors() {},
+    endNativeCellEditing() {},
+    applyAutocompleteColor() {},
+    applyCompoundPatientInput: () => false,
+    closeAutocompleteMenu() {},
+    isCellAutocompleteEnabled: () => false,
+    isBlockingModalOpen: () => false,
+    isSearchDialogOpen: () => false,
+    ensureCurrentCellVisible() {},
+    rememberPatientSearchDraft() {},
+  });
+
+  // Register global 1-jamo PT abbreviation rules (ㄱ -> R, ㅅ -> T, ㄹ -> L) that triggered 1-char Korean/English alternation
+  app.setForcedCorrection('*', 'ㄱ', 'R');
+  app.setForcedCorrection('*', 'ㅅ', 'T');
+  app.setForcedCorrection('*', 'ㄹ', 'L');
+  app.highlightBrushColor = '#ffff00';
+
+  // Case A: Stale workspace.inert = true AND highlightBrushColor active when user starts typing '김수' (r l a t n) from document.body
+  doc.activeElement = doc.body;
+  for (const [key, code, keyCode] of [['r', 'KeyR', 82], ['l', 'KeyL', 76], ['a', 'KeyA', 65], ['t', 'KeyT', 84], ['n', 'KeyN', 78]]) {
+    const target = doc.activeElement || doc.body;
+    const ev = {
+      type: 'keydown', key, code, keyCode,
+      target, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+      isComposing: false, cancelable: true,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this._stopped = true; },
+      stopImmediatePropagation() {},
+    };
+    if (target.tagName === 'INPUT') {
+      target.dispatchEvent(ev);
+      if (!ev._stopped) app.handleGlobalKeyDown(ev);
+    } else {
+      app.handleGlobalKeyDown(ev);
+    }
+  }
+  const editor = cellName.querySelector('input');
+  assert.equal(workspace.inert, false, 'typing must automatically clear stale workspace.inert when _recordsRestorePending is false');
+  assert.equal(appShell.inert, false, 'typing must automatically clear stale .excel-app.inert');
+  assert.equal(app.highlightBrushColor, null, 'typing must cancel highlight brush mode so cells are clickable again');
+  assert.equal(editor.value, '김수', 'focused name typing with global 1-jamo rules must compose 김수 without alternating R/ㅣ/ㅁ/T/ㅜ');
+
+  // Case B: Even if an OS/webview refuses focus() permanently (activeElement forced to remain document.body on every key),
+  // consecutive keys in name cell must compose & append '홍길' (g h d r l f) instead of overwriting 1 character in place,
+  // and Backspace must delete 1 jamo ('홍길' -> '홍기') instead of wiping the cell!
+  editor.focus = () => {};
+  const origCreate = doc.createElement;
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (tag === 'input') el.focus = () => {};
+    return el;
+  };
+  cellName.children.length = 0;
+  rows[0].name = '이전이름';
+  doc.activeElement = doc.body;
+  for (const [key, code, keyCode] of [['g', 'KeyG', 71], ['h', 'KeyH', 72], ['d', 'KeyD', 68], ['r', 'KeyR', 82], ['l', 'KeyL', 76], ['f', 'KeyF', 70]]) {
+    app.handleGlobalKeyDown({
+      type: 'keydown', key, code, keyCode,
+      target: doc.body, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+      isComposing: false, cancelable: true,
+      preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+    });
+  }
+  const unfocusedEditor = cellName.querySelector('input');
+  assert.equal(unfocusedEditor.value, '홍길', 'even when activeElement stays on document.body, consecutive keys must compose 홍길 instead of 1-char overwrite');
+  app.handleGlobalKeyDown({
+    type: 'keydown', key: 'Backspace', code: 'Backspace', keyCode: 8,
+    target: doc.body, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    isComposing: false, cancelable: true,
+    preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {},
+  });
+  assert.equal(unfocusedEditor.value, '홍기', 'Backspace while editing with focus on body must edit the last jamo instead of clearing the whole cell');
+  doc.createElement = origCreate;
+
+  // Case C: Highlight brush mode must not trap clicks on empty cells or single clicks without drag
+  app.initHighlightBrush();
+  let selectedTarget = null;
+  app.selectCell = (r, c) => { selectedTarget = { r, c }; };
+  rows[0].name = '';
+  app.setHighlightBrush('#ffff00');
+  for (const fn of sheetListeners.get('pointerdown') || []) {
+    fn({ type: 'pointerdown', button: 0, pointerId: 1, clientX: 20, target: cellName, preventDefault() {}, stopImmediatePropagation() {} });
+  }
+  assert.equal(app.highlightBrushColor, null, 'clicking an empty cell in highlight brush mode must exit brush mode instead of trapping clicks');
+  assert.deepEqual(selectedTarget, { r: 0, c: 'name' }, 'clicking an empty cell in highlight brush mode must select that cell');
+});
+
 
 
 

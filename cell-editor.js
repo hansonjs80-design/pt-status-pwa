@@ -69,6 +69,7 @@ class PTCellEditor {
     if (!saved || this._recordsRestorePending || saved.date !== this.currentDate ||
         this.activeCell?.rowIdx !== saved.rowIdx || this.activeCell?.colKey !== saved.colKey ||
         this.crossDateSelection || this.selectedColumnRange || this.selectedRowRange) return;
+    this.clearStaleWorkspaceInert?.();
     if (this.selectedRange && (this.selectedRange.minRow !== this.selectedRange.maxRow ||
         this.selectedRange.minCol !== this.selectedRange.maxCol)) return;
     if ([...document.querySelectorAll('.modal-overlay, dialog[open], #excelContextMenu, #fontColorMenu, #columnTypographyMenu')]
@@ -358,6 +359,7 @@ class PTCellEditor {
     const fcModal = typeof document !== "undefined" ? document.activeElement?.closest?.("#forcedCorrectionModal") : null;
     const fcModalOpen = Boolean(fcModal && fcModal.style?.display !== "none");
     if (armed && (this.isSearchDialogOpen?.() || this.elSearchPromptModal?.style.display === 'flex' || fcModalOpen)) return;
+    if (!armed && this.highlightBrushColor) this.setHighlightBrush?.(null);
     if (!armed && !historyEdit) void this.loadSearchHistory();
     if (colKey === "gender") {
       const dropBtn = cellElement.querySelector(".gender-dropdown-btn");

@@ -2722,6 +2722,7 @@ details.summary-accordion[open] summary {
 .device-settings-footer small { color: #66796d; font-size: 11px; overflow-wrap: anywhere; }
 /* Device settings: fixed controls, one scrolling content area. */
 .device-settings-dialog { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid #d5e2d9; border-radius: 14px; background: #fff; color: #263d30; box-shadow: 0 18px 70px #13251d40; z-index: 2000; font: 13px/1.5 Arial, sans-serif; }
+.device-settings-dialog:not([open]) { display: none !important; }
 .device-settings-dialog[open] { display: flex; flex-direction: column; }
 .device-settings-dialog::backdrop { background: #13251d66; }
 .device-settings-dialog [hidden] { display: none !important; }

@@ -80,6 +80,8 @@ class PTInputHealth {
         document.documentElement.classList.contains('clinic-locked') ||
         date !== app.currentDate || selected !== app.activeCell ||
         (focused !== document.body && focused !== app.elSheetContainer)) return false;
+    app.clearStaleWorkspaceInert?.();
+    if (manual && app.highlightBrushColor) app.setHighlightBrush?.(null);
     if (app.elSearchPromptModal?.style.display === 'flex') {
       const input = app.elSearchPromptInput;
       if (!input?.isConnected || !input.getClientRects().length || app.isBlockingModalOpen(app.elSearchPromptModal)) return false;
@@ -103,8 +105,19 @@ class PTInputHealth {
         return false;
       }
       if (!selected || !PTInputHealth.columns.includes(selected.colKey) ||
-          app._isPasting || app.isCellInteractionActive() || app.isBlockingModalOpen() ||
-          app.elTableBody.querySelector('.cell-input-element:not(.is-armed):not([data-committed="true"])')) return false;
+          app._isPasting || app.isCellInteractionActive() || app.isBlockingModalOpen()) return false;
+      const ownCell = app.elTableBody.querySelector(`[data-row="${selected.rowIdx}"][data-col="${selected.colKey}"]`);
+      const ownActiveEditor = ownCell?.querySelector?.('.cell-input-element:not(.is-armed):not([data-committed="true"])') ||
+        ownCell?.querySelector?.('input:not(.is-armed):not([data-committed="true"])');
+      if (ownActiveEditor && ownActiveEditor.isConnected !== false &&
+          !ownActiveEditor.classList?.contains?.('is-armed') &&
+          ownActiveEditor.dataset?.committed !== 'true') {
+        ownActiveEditor.focus({preventScroll:true});
+        if (document.activeElement !== ownActiveEditor) return false;
+        this.record(manual ? 'manual' : 'restored');
+        return true;
+      }
+      if (app.elTableBody.querySelector('.cell-input-element:not(.is-armed):not([data-committed="true"])')) return false;
       if (app.autocompleteState && !app.autocompleteState.input?.isConnected) app.closeAutocompleteMenu();
       if (app.autocompleteState) return false;
       if (manual) {

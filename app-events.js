@@ -538,7 +538,11 @@ class PTAppEvents {
       if (e.key === "ArrowLeft" || e.code === "ArrowLeft") this.presetLeftKeyHeld = false;
       this.releaseEditorNavigationKey?.(e);
     });
+    document.addEventListener("pointerdown", () => {
+      if (!this._recordsRestorePending) this.clearStaleWorkspaceInert?.();
+    }, true);
     document.addEventListener("mousedown", (e) => {
+      if (!this._recordsRestorePending) this.clearStaleWorkspaceInert?.();
       if (this.fillDrag || this.isSelectingRange || this.isSelectingRows ||
           this.isSelectingCrossDate || this._isRowDragging || this.columnDragAnchor) {
         this.cancelSheetPointerInteraction?.();
@@ -783,6 +787,7 @@ class PTAppEvents {
     this._sheetPointerDownAt = 0;
     this.columnDragAnchor = null;
     this.endColumnResize?.();
+    if (this.elSearchPromptModal?.style?.display !== 'flex') this._cancelSearchPromptDrag?.();
     this.cancelHighlightStroke?.();
     this.cancelFillDrag();
     this.isSelectingCrossDate = false;

@@ -198,6 +198,12 @@ class PTForcedCorrections {
     }
     delete input._forcedCorrectionProjection;
     if (!correction) return false;
+    // Software 2-set Hangul composition in name cells must finish combining the
+    // vowel/final consonant before global single-jamo rules (e.g. ㄱ→R, ㅅ→T) can commit.
+    if (!commit && input._koreanNameOnly && Boolean(input._engKorBuffer) &&
+        correction.scope !== 'name' && /^[\u3131-\u318E]+$/.test(correction.source)) {
+      return false;
+    }
     input._forcedCorrectionApplied = true;
     input._forcedCorrectionContinuation = {value:correction.value, caret:correction.caret};
     if (/^\s|\s$/.test(correction.target)) input._preserveBoundaryWhitespace = true;

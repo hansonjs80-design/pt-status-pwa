@@ -316,7 +316,24 @@ class PTApp {
     return false;
   }
 
+  clearStaleWorkspaceInert() {
+    if (this._recordsRestorePending || typeof document === "undefined") return;
+    const appShell = document.querySelector?.(".excel-app");
+    if (appShell?.inert) appShell.inert = false;
+    const sections = document.querySelectorAll?.(".excel-ribbon, .formula-bar, .excel-workspace") || [];
+    for (const section of sections) {
+      if (section?.inert) section.inert = false;
+    }
+    if (this.elPresetManagerModal?.inert) {
+      const fcModal = document.getElementById?.("forcedCorrectionModal");
+      if (!fcModal || fcModal.style?.display !== "flex") {
+        this.elPresetManagerModal.inert = false;
+      }
+    }
+  }
+
   restoreSheetFocusAfterModal(modalEl = null) {
+    this.clearStaleWorkspaceInert();
     if (typeof document !== "undefined" && modalEl?.contains?.(document.activeElement)) {
       document.activeElement.blur?.();
     }

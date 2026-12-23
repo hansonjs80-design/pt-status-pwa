@@ -160,4 +160,25 @@ test('automatic recovery ignores committed inputs, restores sheet focus for mult
   docEvents.close({ target: { tagName: 'DIALOG' } });
   resume();
   assert.equal(sheetFocused, 3, 'closing a dialog with focus left on body must recover sheet focus');
+
+  // 5. Unfocused live unarmed editor in activeCell is refocused directly instead of aborting recovery
+  app.selectedRowRange = null;
+  doc.activeElement = doc.body;
+  let editorFocused = 0;
+  const ownCell = { dataset: { col: 'name', row: '2' } };
+  const liveEditor = {
+    isConnected: true,
+    dataset: {},
+    classList: { contains: () => false },
+    closest: (sel) => sel === '.excel-cell' ? ownCell : null,
+    focus() { editorFocused++; doc.activeElement = liveEditor; },
+  };
+  ownCell.querySelector = () => liveEditor;
+  app.elTableBody = {
+    querySelector: (sel) => sel.includes('[data-row="2"][data-col="name"]') ? ownCell : liveEditor,
+    querySelectorAll: () => [liveEditor],
+  };
+  assert.equal(h2.recover(app.activeCell, app.currentDate, false), true, 'recover must refocus activeCell unarmed editor when focus dropped to body');
+  assert.equal(editorFocused, 1);
+  assert.equal(doc.activeElement, liveEditor);
 });
