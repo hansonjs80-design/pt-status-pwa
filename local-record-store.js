@@ -267,6 +267,7 @@ class PTLocalRecordStore {
     const records = typeof saved === 'string' ? JSON.parse(saved) : null;
     if (!this.isValidRecordStore(records)) throw new Error('로컬 기록을 복원하지 못했습니다.');
     this.dataStore = records;
+    this.markRecordStoreDateDirty?.();
   }
 
   isValidRecordStore(records) {
@@ -307,10 +308,73 @@ class PTLocalRecordStore {
     return pending;
   }
 
+  markRecordStoreDateDirty(date = null) {
+    if (date) {
+      this._dirtyRecordDates ||= new Set();
+      this._dirtyRecordDates.add(date);
+    } else {
+      this._recordStoreJsonCache = null;
+      this._dirtyRecordDates?.clear?.();
+    }
+  }
+
+  serializeRecordStore(records = this.dataStore) {
+    if (!records || typeof records !== 'object' || records !== this.dataStore) {
+      return JSON.stringify(records);
+    }
+    const keys = Object.keys(records);
+    if (keys.length <= 5) {
+      return JSON.stringify(records);
+    }
+    let cache = this._recordStoreJsonCache;
+    if (!cache || cache.store !== records) {
+      cache = { store: records, byDate: new Map() };
+      this._recordStoreJsonCache = cache;
+    }
+    const dirty = this._dirtyRecordDates;
+    const parts = [];
+    for (let i = 0; i < keys.length; i++) {
+      const date = keys[i];
+      const rows = records[date];
+      if (rows === undefined) {
+        cache.byDate.delete(date);
+        dirty?.delete(date);
+        continue;
+      }
+      const isLive = date === this.currentDate ||
+        this.pendingSyncDates?.has(date) ||
+        this.activePushes?.has(date) ||
+        dirty?.has(date);
+      const cached = cache.byDate.get(date);
+      const length = Array.isArray(rows) ? rows.length : -1;
+      let serialized;
+      if (!isLive && cached && cached.rows === rows && cached.length === length) {
+        serialized = cached.json;
+      } else {
+        serialized = JSON.stringify(rows);
+        if (serialized === undefined) {
+          cache.byDate.delete(date);
+          dirty?.delete(date);
+          continue;
+        }
+        cache.byDate.set(date, { rows, length, json: serialized });
+        dirty?.delete(date);
+      }
+      parts.push(JSON.stringify(date) + ':' + serialized);
+    }
+    if (cache.byDate.size > keys.length) {
+      const keySet = new Set(keys);
+      for (const cachedDate of cache.byDate.keys()) {
+        if (!keySet.has(cachedDate)) cache.byDate.delete(cachedDate);
+      }
+    }
+    return '{' + parts.join(',') + '}';
+  }
+
   persistDataStore(records = this.dataStore) {
     if (this._recordsRestorePending) return Promise.reject(new Error('기록 복원 중에는 저장할 수 없습니다.'));
     if (this._recordRestoreError) return Promise.reject(this._recordRestoreError);
-    const snapshot = JSON.stringify(records);
+    const snapshot = this.serializeRecordStore(records);
     if (!this.localSnapshotQueues?.get('records')?.active &&
         !this.localSnapshotQueues?.get('records')?.waiting &&
         this._verifiedRecordsSnapshot &&
@@ -352,14 +416,36 @@ class PTLocalRecordStore {
   }
 
   persistSyncBaselines(baselines = this.syncBaselines) {
+    const queue = this.localSnapshotQueues?.get('baselines');
+    const verified = this._verifiedBaselinesSnapshot;
+    if (!queue?.active && !queue?.waiting && verified &&
+        verified.baselines === baselines &&
+        verified.onDisk === Boolean(this._baselinesOnDisk) &&
+        verified.syncStateDisk === this.syncStateDisk &&
+        verified.syncBaselineDisk === this.syncBaselineDisk &&
+        Array.isArray(verified.entries) &&
+        verified.entries.length === baselines?.size) {
+      let unchanged = true;
+      for (let i = 0; i < verified.entries.length; i++) {
+        const [k, v] = verified.entries[i];
+        if (!baselines.has(k) || baselines.get(k) !== v) { unchanged = false; break; }
+      }
+      if (unchanged) return Promise.resolve();
+    }
     const snapshot = JSON.stringify(Object.fromEntries(baselines));
-    if (!this.localSnapshotQueues?.get('baselines')?.active &&
-        !this.localSnapshotQueues?.get('baselines')?.waiting &&
-        this._verifiedBaselinesSnapshot &&
-        this._verifiedBaselinesSnapshot.snapshot === snapshot &&
-        this._verifiedBaselinesSnapshot.onDisk === Boolean(this._baselinesOnDisk) &&
-        this._verifiedBaselinesSnapshot.syncStateDisk === this.syncStateDisk &&
-        this._verifiedBaselinesSnapshot.syncBaselineDisk === this.syncBaselineDisk) {
+    const entrySnapshot = baselines === this.syncBaselines &&
+      typeof baselines?.entries === 'function' &&
+      typeof baselines?.has === 'function' &&
+      typeof baselines?.get === 'function' &&
+      Number.isInteger(baselines?.size)
+      ? [...baselines.entries()] : null;
+    if (!queue?.active &&
+        !queue?.waiting &&
+        verified &&
+        verified.snapshot === snapshot &&
+        verified.onDisk === Boolean(this._baselinesOnDisk) &&
+        verified.syncStateDisk === this.syncStateDisk &&
+        verified.syncBaselineDisk === this.syncBaselineDisk) {
       return Promise.resolve();
     }
     this._baselinePersistenceRevision = (this._baselinePersistenceRevision || 0) + 1;
@@ -369,7 +455,8 @@ class PTLocalRecordStore {
           try {
             localStorage.setItem('PT_SYNC_BASELINES', snapshot);
             this._verifiedBaselinesSnapshot = {
-              snapshot, onDisk: false, syncStateDisk: this.syncStateDisk, syncBaselineDisk: this.syncBaselineDisk
+              snapshot, onDisk: false, syncStateDisk: this.syncStateDisk, syncBaselineDisk: this.syncBaselineDisk,
+              baselines: entrySnapshot ? baselines : null, entries: entrySnapshot
             };
             return;
           } catch (error) {
@@ -382,7 +469,8 @@ class PTLocalRecordStore {
         localStorage.setItem('PT_SYNC_BASELINES', '"indexedDB"');
         this._baselinesOnDisk = true;
         this._verifiedBaselinesSnapshot = {
-          snapshot, onDisk: true, syncStateDisk: this.syncStateDisk, syncBaselineDisk: this.syncBaselineDisk
+          snapshot, onDisk: true, syncStateDisk: this.syncStateDisk, syncBaselineDisk: this.syncBaselineDisk,
+          baselines: entrySnapshot ? baselines : null, entries: entrySnapshot
         };
       } catch (error) {
         this._verifiedBaselinesSnapshot = null;
@@ -446,6 +534,8 @@ class PTLocalRecordStore {
     try { localStorage.setItem(CLEANUP_KEY, '1'); } catch (_) {}
 
     if (totalCleaned > 0) {
+      this.markRecordStoreDateDirty?.();
+      this.invalidateAutocompleteHistory?.();
       void this.persistDataStore?.().catch(() => {});
     }
     return totalCleaned > 0;

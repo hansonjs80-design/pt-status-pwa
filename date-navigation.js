@@ -104,6 +104,7 @@ class PTDateNavigation {
     this.clipboardSelection = null;
     this.historyApplyTarget = null;
     if (dateChanged) {
+      if (this.currentDate) this.markRecordStoreDateDirty?.(this.currentDate);
       this.patientSearchDraft = null;
       this.sortState = { colKey: null, direction: "original" };
       this.clearHeaderSelections();

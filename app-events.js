@@ -560,6 +560,19 @@ class PTAppEvents {
       }
       this.clearEditorNavigationHandoff?.();
     }, true);
+    // Prevent toolbar buttons from dropping focus to document.body when clicked (especially if they become disabled/hidden).
+    for (const button of [
+      this.elBtnPrevDay, this.elBtnNextDay, this.elBtnGoToday,
+      this.elBtnAddRow, this.elBtnBottomAddRow, this.elBtnClearSearch,
+      document.getElementById?.("btnUndo"), document.getElementById?.("btnRedo")
+    ]) {
+      button?.addEventListener?.("mousedown", (e) => e.preventDefault());
+    }
+    this.elSheetContainer.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || this.isEditingCell?.()) return;
+      if (e.target?.closest?.("input, textarea, select, button, a, [tabindex], .col-resizer, .cell-fill-handle, .gender-dropdown-btn, td.excel-cell, td.cross-date-cell, th.row-num, th.col-letter, #cornerHeader")) return;
+      e.preventDefault();
+    });
     this.elSheetContainer.addEventListener("scroll", () => this.syncHistoryRowHeaderPosition(), { passive: true });
     this.initCellWindowFocus();
     document.addEventListener('close', event => {

@@ -235,6 +235,9 @@ class PTTableView {
       // Delete action column
       const tdDel = document.createElement("td");
       tdDel.className = "excel-cell cell-del-action";
+      tdDel.addEventListener("mousedown", (e) => {
+        if (e.button === 0 && !this.isEditingCell?.() && !e.target?.closest?.("button")) e.preventDefault();
+      });
       const btnDel = document.createElement("button");
       btnDel.type = "button";
       btnDel.className = "btn-row-del";
@@ -248,6 +251,9 @@ class PTTableView {
       tr.appendChild(tdDel);
       const spacer = document.createElement("td");
       spacer.className = "cell-spacer";
+      spacer.addEventListener("mousedown", (e) => {
+        if (e.button === 0 && !this.isEditingCell?.() && !e.target?.closest?.("button")) e.preventDefault();
+      });
       tr.appendChild(spacer);
 
       renderedRows.push(tr);

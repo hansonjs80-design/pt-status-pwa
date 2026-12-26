@@ -64,25 +64,34 @@
       summaryLines.forEach((line,i)=>ctx.fillText(line,width/2,82+i*23));
       const top=100+summaryLines.length*23;return top+drawRow(labels,top,true);
     };
-    const finish=()=>{
+    const finish = async () => {
       ctx.fillStyle='#666';ctx.textAlign='right';ctx.font='15px Arial';ctx.fillText(`${images.length+1}`,width-margin,height-20);
+      if (typeof canvas.toBlob === 'function') {
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+        if (blob && typeof blob.arrayBuffer === 'function') {
+          images.push(new Uint8Array(await blob.arrayBuffer()));
+          return;
+        }
+      }
       const binary=atob(canvas.toDataURL('image/jpeg',0.94).split(',')[1]);images.push(Uint8Array.from(binary,c=>c.charCodeAt(0)));
     };
     let y=newPage();
+    let rowCount=0;
     for(const row of rows){
+      if (++rowCount % 25 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       const values=keys.map(key=>key==='visitTime'?app.getVisitTime(row):row[key]??'');
       ctx.font='500 18px Arial, sans-serif';
       // Split exceptionally long cells across continuation rows without losing text.
       const allLines=values.map((v,i)=>wrap(v,widths[i]-12));
       let offset=0; const total=Math.max(...allLines.map(lines=>lines.length));
       while(offset<total){
-        if(y+33>height-45){finish();y=newPage();}
+        if(y+33>height-45){await finish();await new Promise(resolve => setTimeout(resolve, 0));y=newPage();}
         const fit=Math.max(1,Math.floor((height-45-y-10)/23));
         const part=allLines.map(lines=>lines.slice(offset,offset+fit).join('\n'));
         y+=drawRow(part,y,false,Boolean(row._lunchBefore)&&offset===0);offset+=fit;
       }
     }
-    finish();return jpegPDF(images,width,height);
+    await finish();return jpegPDF(images,width,height);
   }
 
   const SETTINGS_DEFAULTS = {
@@ -600,7 +609,8 @@
         presets: JSON.parse(localStorage.getItem('PT_APP_CUSTOM_PRESETS_V1') || 'null')
       };
       const text = JSON.stringify(backup);
-      if (!JSON.parse(text).dataStore) throw Error('백업 검증 실패');
+      if (typeof text !== 'string' || !text.startsWith('{') || !text.endsWith('}') || !text.includes('"dataStore":{')) throw Error('백업 검증 실패');
+      if (automatic) await new Promise(resolve => setTimeout(resolve, 0));
       const key = 'backup-' + backup.createdAt;
       await this.store(key, text);
       if (await this.store(key) !== text) throw Error('로컬 백업 재확인 실패');
@@ -687,6 +697,19 @@
     }
     async tick() {
       if (this.running || this._settingsRestorePending || this._folderRestorePending) return;
+      if (this.app?.isCellInteractionActive?.()) {
+        if (!this._deferredTickTimer) {
+          this._deferredTickTimer = setTimeout(() => {
+            this._deferredTickTimer = null;
+            void this.tick();
+          }, 5000);
+        }
+        return;
+      }
+      if (this._deferredTickTimer) {
+        clearTimeout(this._deferredTickTimer);
+        this._deferredTickTimer = null;
+      }
       this.refreshSettings();
       if (!this.settings.pdf && !this.settings.backup) return;
       this.running = true;

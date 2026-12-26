@@ -4422,6 +4422,200 @@ test('name cell never overwrites 1 alternating Korean/English char when focus is
   assert.deepEqual(selectedTarget, { r: 0, c: 'name' }, 'clicking an empty cell in highlight brush mode must select that cell');
 });
 
+test('v526: prevent armed/gender/paste focus drops to body and avoid main-thread stalls', async () => {
+  // 1. Gender dropdown prevents mousedown blur and closeGenderDropdown recovers focus from body
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      _className: '',
+      get className() { return this._className; },
+      set className(v) {
+        this._className = String(v || '');
+        this.classList._set = new Set(this._className.split(/\s+/).filter(Boolean));
+      },
+      textContent: '',
+      style: {},
+      dataset: {},
+      children: [],
+      listeners: new Map(),
+      isConnected: true,
+      classList: {
+        _set: new Set(),
+        add(...cs) { cs.forEach(c => this._set.add(c)); },
+        remove(...cs) { cs.forEach(c => this._set.delete(c)); },
+        contains(c) { return this._set.has(c); },
+        toggle(c, f) { if (f === undefined) f = !this._set.has(c); if (f) this._set.add(c); else this._set.delete(c); return f; },
+      },
+      addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); },
+      removeEventListener(t, fn) { const arr = this.listeners.get(t); if (arr) this.listeners.set(t, arr.filter(x => x !== fn)); },
+      dispatchEvent(ev) { for (const fn of this.listeners.get(ev.type) || []) fn(ev); },
+      appendChild(c) { c.parentElement = this; this.children.push(c); return c; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      getBoundingClientRect: () => ({ left: 10, top: 10, right: 80, bottom: 30, width: 70, height: 20 }),
+      getClientRects: () => [{ left: 10, top: 10, width: 70, height: 20 }],
+      setAttribute() {},
+      remove() { this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this); },
+      contains(target) { return target === this || this.children.some(c => c.contains?.(target)); },
+      focus() { doc.activeElement = this; },
+      blur() {
+        const prev = doc.activeElement;
+        if (prev === this) doc.activeElement = doc.body;
+        this.dispatchEvent({ type: 'blur', target: this, relatedTarget: null });
+      },
+      setSelectionRange() {},
+      matches(sel) {
+        if (sel.includes('.cell-input-element')) return this.classList.contains('cell-input-element');
+        return false;
+      },
+    };
+    return el;
+  };
+  let menuNode = null;
+  const doc = {
+    body: makeEl('body'),
+    documentElement: makeEl('html'),
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    activeElement: null,
+    createElement: makeEl,
+    addEventListener() {},
+    removeEventListener() {},
+    getElementById: (id) => id === 'genderPickerMenu' ? menuNode : null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  doc.activeElement = doc.body;
+  doc.body.appendChild = (c) => { if (c.id === 'genderPickerMenu') menuNode = c; c.parentElement = doc.body; doc.body.children.push(c); return c; };
+  const context = vm.createContext({
+    document: doc,
+    window: { innerWidth: 1024, innerHeight: 768, addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setTimeout: (fn) => { return 1; },
+    clearTimeout() {},
+    navigator: { platform: 'Win32', userAgent: 'Windows NT', clipboard: { readText: () => new Promise(() => {}) } },
+    Event: class { constructor(type, opts) { Object.assign(this, { type }, opts); } },
+  });
+  vm.runInContext(source + '\nglobalThis.App = PTApp;', context);
+  const app = Object.create(context.App.prototype);
+  app.currentDate = '2026-12-26';
+  app.dataStore = { '2026-12-26': [{ gender: '', name: '' }] };
+  app.elSheetContainer = makeEl('div');
+  app.elFormulaInput = makeEl('input');
+  app.elTableBody = makeEl('tbody');
+  app.activeCell = { rowIdx: 0, colKey: 'gender' };
+  app.isBlockingModalOpen = () => false;
+  app.isSearchDialogOpen = () => false;
+  app.getCurrentRows = () => app.dataStore[app.currentDate];
+  const genderCell = makeEl('td');
+  genderCell.dataset = { row: '0', col: 'gender' };
+  app.openGenderDropdown(0, genderCell, genderCell);
+  assert.ok(menuNode, 'gender picker menu should be mounted');
+  let prevented = false;
+  menuNode.dispatchEvent({ type: 'mousedown', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'gender picker mousedown must preventDefault to keep sheet focus');
+  doc.activeElement = doc.body;
+  let focusedCalls = 0;
+  app.focusSelectedCellEditor = () => { focusedCalls++; doc.activeElement = app.elSheetContainer; };
+  app.closeGenderDropdown();
+  assert.equal(focusedCalls, 1, 'closeGenderDropdown must restore focus when focus dropped to body');
+
+  // 2. Armed input blur recovers sheet focus only when window is focused and no modal is open
+  const nameCell = makeEl('td');
+  nameCell.dataset = { row: '0', col: 'name' };
+  app.elTableBody.querySelector = () => nameCell;
+  app.activeCell = { rowIdx: 0, colKey: 'name' };
+  app.isKoreanPreferredColumn = () => false;
+  app.refreshEditorTextColors = () => {};
+  app.updateInlineAutocompletePreview = () => {};
+  app.refreshNativeLanguagePreview = () => {};
+  app.startInlineEdit(0, 'name', nameCell, true);
+  const armed = nameCell.children[0];
+  assert.ok(armed.classList.contains('is-armed'));
+  doc.activeElement = armed;
+  armed.blur();
+  assert.equal(doc.activeElement, app.elSheetContainer, 'armed blur with no relatedTarget must return focus to sheetContainer');
+
+  app.startInlineEdit(0, 'name', nameCell, true);
+  const armed2 = nameCell.children[0];
+  doc.hasFocus = () => false;
+  doc.activeElement = armed2;
+  armed2.blur();
+  assert.equal(doc.activeElement, doc.body, 'armed blur during window blur must NOT reclaim focus');
+  doc.hasFocus = () => true;
+
+  // 3. Async pasteSelection keeps focus on sheetContainer while waiting for clipboard
+  app.getHistoryNoteRange = () => null;
+  app.capturePasteTarget = () => ({});
+  app.isPasteTargetCurrent = () => false;
+  app.readClipboardForPaste = () => new Promise(() => {});
+  const liveInput = makeEl('input');
+  liveInput.classList.add('cell-input-element');
+  doc.activeElement = liveInput;
+  void app.pasteSelection(undefined);
+  assert.equal(doc.activeElement, app.elSheetContainer, 'pasteSelection must focus sheetContainer while awaiting clipboard');
+
+  // 4. serializeRecordStore caches unchanged past dates and reflects currentDate & dirty past date updates
+  const store = {};
+  for (let i = 1; i <= 8; i++) store[`2026-12-0${i}`] = [{ name: `환자${i}`, memo: `m${i}` }];
+  app.dataStore = store;
+  app.currentDate = '2026-12-08';
+  app.pendingSyncDates = new Set();
+  app.activePushes = new Map();
+  assert.equal(app.serializeRecordStore(store), JSON.stringify(store));
+  store['2026-12-08'][0].memo = 'updated-today';
+  assert.equal(app.serializeRecordStore(store), JSON.stringify(store));
+  store['2026-12-02'][0].memo = 'updated-past';
+  app.markRecordStoreDateDirty('2026-12-02');
+  assert.equal(app.serializeRecordStore(store), JSON.stringify(store));
+
+  // 5. persistSyncBaselines skips stringify & disk write for unchanged Map reference entries
+  let baselineWrites = 0;
+  let stringifyCalls = 0;
+  const origStringify = vm.runInContext('JSON.stringify', context);
+  context._countStringify = () => { stringifyCalls++; };
+  vm.runInContext('JSON.stringify = function(v) { globalThis._countStringify(); return globalThis._origStringify(v); };', Object.assign(context, { _origStringify: origStringify }));
+  app.syncBaselines = new Map([['2026-12-08', [{ name: '김' }]]]);
+  app._baselinesOnDisk = true;
+  const baselineDisk = new Map();
+  app.syncBaselineDisk = async (v) => { if (v !== undefined) { baselineWrites++; baselineDisk.set('b', v); } return baselineDisk.get('b'); };
+  await app.persistSyncBaselines(app.syncBaselines);
+  assert.equal(baselineWrites, 1);
+  stringifyCalls = 0;
+  await app.persistSyncBaselines(app.syncBaselines);
+  assert.equal(baselineWrites, 1);
+  assert.equal(stringifyCalls, 0, 'unchanged baselines Map must return early without JSON.stringify');
+  vm.runInContext('JSON.stringify = globalThis._origStringify;', context);
+
+  // 6. mergeCloudRows uses isSameCellValue equivalence without stringifying unchanged objects
+  const baseRows = [{ name: '김', _textStyles: { name: { fontWeight: 700, underline: { style: 'single', color: '#000' } } } }];
+  const localRows = [{ name: '김', _textStyles: { name: { underline: { color: '#000', style: 'single' }, fontWeight: 700 } } }];
+  const remoteRows = [{ name: '김', memo: '원격추가', _textStyles: { name: { fontWeight: 700, underline: { style: 'single', color: '#000' } } } }];
+  const merged = app.mergeCloudRows(baseRows, localRows, remoteRows, { readOnly: true });
+  assert.equal(merged[0].memo, '원격추가');
+  assert.equal(merged[0], remoteRows[0], 'readOnly mergeCloudRows must reuse remote row object when logically equal');
+
+  // 7. App-level _autocompleteHistoryCache shares values/sources/formatVariants across new editors and clears on invalidateAutocompleteHistory
+  app.cloudSearchHistory = { '2026-12-01': [{ name: '이전환자', part: '허리' }] };
+  app.autocompleteHistoryGeneration = 0;
+  const ed1 = makeEl('input');
+  ed1.className = 'cell-input-element';
+  doc.activeElement = ed1;
+  const snap1 = app.getAutocompleteSearchSnapshot();
+  const ed2 = makeEl('input');
+  ed2.className = 'cell-input-element';
+  doc.activeElement = ed2;
+  const snap2 = app.getAutocompleteSearchSnapshot();
+  assert.notEqual(snap1, snap2, 'each new editor still receives its own snapshot wrapper');
+  assert.equal(snap1.values, snap2.values, 'past-date values cache must be shared across editors');
+  assert.equal(snap1.sources, snap2.sources, 'past-date sources cache must be shared across editors');
+  assert.equal(snap1.formatVariants, snap2.formatVariants, 'past-date formatVariants cache must be shared across editors');
+  app.invalidateAutocompleteHistory();
+  const snap3 = app.getAutocompleteSearchSnapshot();
+  assert.notEqual(snap3.values, snap1.values, 'invalidateAutocompleteHistory must drop shared cache');
+});
+
 
 
 

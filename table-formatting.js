@@ -1097,7 +1097,22 @@ class PTTableFormatting {
   closeFontColorMenu() {
     this.fontColorMenuCleanup?.();
     this.fontColorMenuCleanup = null;
-    if (typeof document !== "undefined") document.getElementById?.("fontColorMenu")?.remove();
+    const menu = typeof document !== "undefined" ? document.getElementById?.("fontColorMenu") : null;
+    if (menu) {
+      menu.remove();
+      if ((!document.activeElement || document.activeElement === document.body) &&
+          document.hasFocus?.() !== false &&
+          document.visibilityState !== "hidden" &&
+          !this._recordsRestorePending &&
+          !this.isBlockingModalOpen?.() &&
+          !this.isSearchDialogOpen?.()) {
+        if (this.activeCell || this.crossDateSelection) {
+          this.focusSelectedCellEditor?.();
+        } else if (this.selectedRowRange || this.selectedColumnRange || this.selectedRange || this.selectedCellSet) {
+          this.elSheetContainer?.focus?.({ preventScroll: true });
+        }
+      }
+    }
   }
 
   getUnderlineOptions() {
@@ -1220,7 +1235,7 @@ class PTTableFormatting {
       this.underlineChoice = { ...value };
       const targets = this.getHistoryNoteFormattingTargets();
       if (targets.length === 1 && targets[0].end === 0) {
-        document.activeElement?.blur(); this.textColorSelection = null; this.setUnderlineBrush(value); return;
+        document.activeElement?.blur(); this.elSheetContainer?.focus?.({ preventScroll: true }); this.textColorSelection = null; this.setUnderlineBrush(value); return;
       }
       this.applyHistoryNoteFormatting('underline', allowReset && selected.hasUnderline ? null : value);
       this.updateUnderlineIndicator(); return;
@@ -1237,7 +1252,7 @@ class PTTableFormatting {
     if (!targets.length) {
       const range = this.getFormattingRange();
       if (!range || range.minRow !== range.maxRow || range.minCol !== range.maxCol) return;
-      if (this.isEditingCell()) document.activeElement.blur();
+      if (this.isEditingCell()) { document.activeElement.blur(); this.elSheetContainer?.focus?.({ preventScroll: true }); }
       this.textColorSelection = null;
       this.setUnderlineBrush(value);
       return;
@@ -1344,7 +1359,7 @@ class PTTableFormatting {
     if (this.crossDateSelection) {
       const targets = this.getHistoryNoteFormattingTargets();
       if (color && targets.length === 1 && (targets[0].end === 0 || this.highlightBrushColor)) {
-        document.activeElement?.blur(); this.textColorSelection = null; this.setHighlightBrush(color);
+        document.activeElement?.blur(); this.elSheetContainer?.focus?.({ preventScroll: true }); this.textColorSelection = null; this.setHighlightBrush(color);
       } else { this.setHighlightBrush(null); this.applyTextHighlight(color); }
       return;
     }
@@ -1353,7 +1368,7 @@ class PTTableFormatting {
     const empty = cell && range && range.minRow === range.maxRow && range.minCol === range.maxCol &&
       !String(this.getCurrentRows()[cell.rowIdx]?.[cell.colKey] ?? '').length;
     if (color && !this.crossDateSelection && (empty || this.highlightBrushColor)) {
-      if (this.isEditingCell()) document.activeElement.blur();
+      if (this.isEditingCell()) { document.activeElement.blur(); this.elSheetContainer?.focus?.({ preventScroll: true }); }
       this.textColorSelection = null;
       this.setHighlightBrush(color);
     } else {

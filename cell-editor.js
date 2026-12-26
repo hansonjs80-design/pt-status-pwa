@@ -811,7 +811,7 @@ class PTCellEditor {
       return true;
     };
 
-    input.addEventListener("blur", () => {
+    input.addEventListener("blur", (e) => {
       if (document.hasFocus?.() === false) this.rememberCellWindowInput(input);
       input._engKorBuffer = "";
       input._engKorPrefix = "";
@@ -829,6 +829,18 @@ class PTCellEditor {
         input.editorColorPreview?.remove?.();
         input.nativeLanguagePreview?.remove?.();
         input.remove?.();
+        if (!e?.relatedTarget &&
+            typeof document !== "undefined" &&
+            (!document.activeElement || document.activeElement === document.body) &&
+            document.hasFocus?.() !== false &&
+            document.visibilityState !== "hidden" &&
+            !this._recordsRestorePending &&
+            !this.isBlockingModalOpen?.() &&
+            !this.isSearchDialogOpen?.() &&
+            (this.activeCell || this.crossDateSelection || this.selectedRowRange ||
+             this.selectedColumnRange || this.selectedRange || this.selectedCellSet)) {
+          this.elSheetContainer?.focus?.({ preventScroll: true });
+        }
         return;
       }
       this.closeAutocompleteMenu();

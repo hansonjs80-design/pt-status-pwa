@@ -201,6 +201,7 @@ class PTHistoryTextEdit {
       throw error;
     }
     this.dataStore = nextStore;
+    this.markRecordStoreDateDirty?.();
     this.invalidateAutocompleteHistory();
     this.syncBaselines = baselines;
     this.pendingSyncDates = pending;

@@ -433,3 +433,31 @@ test('initUpdateNotifier listens for pt-app-update-available and displays toolba
  listeners['pt-app-update-available']({ type: 'pt-app-update-available', detail: { version: 'v446' } });
  assert.equal(l.updateDot.hidden, false, 'update dot should become visible');
 });
+
+test('tick defers scheduled backup and PDF while user is actively interacting with a cell', async () => {
+ const scheduled = [];
+ const fakeSetTimeout = (fn, ms) => { scheduled.push({ fn, ms }); return scheduled.length; };
+ const window = { addEventListener() {} };
+ vm.runInNewContext((fs.readFileSync(require.resolve('../device-settings.js'),'utf8')+'\n'+fs.readFileSync(require.resolve('../local-tools.js'),'utf8')), {
+   window, Blob, TextEncoder, Date, localStorage: { getItem() { return null; } }, setTimeout: fakeSetTimeout, clearTimeout() {}
+ });
+ const { LocalTools, previousDay } = window.PTLocalTools;
+ const l = Object.create(LocalTools.prototype);
+ let busy = true, backups = 0;
+ l.app = { isCellInteractionActive: () => busy };
+ l.settings = { pdf: false, backup: true, backupTime: '00:00', lastBackupDay: previousDay(new Date()) };
+ l.refreshSettings = () => {};
+ l.save = () => {};
+ l.report = () => {};
+ l.backup = async () => { backups++; l.settings.lastBackupDay = window.PTLocalTools.dateKey(new Date()); };
+ await l.tick();
+ assert.equal(backups, 0, 'tick must skip backup while cell interaction is active');
+ assert.equal(scheduled.length, 1, 'tick must schedule a single deferred retry');
+ assert.equal(scheduled[0].ms, 5000);
+ await l.tick();
+ assert.equal(scheduled.length, 1, 'repeated ticks while busy must not stack retry timers');
+ busy = false;
+ scheduled[0].fn();
+ await new Promise(r => setImmediate(r));
+ assert.equal(backups, 1, 'deferred retry must run backup once interaction ends');
+});

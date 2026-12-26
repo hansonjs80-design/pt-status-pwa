@@ -522,32 +522,71 @@ class PTCloudSync {
         .map(([snapshot, selection]) => [remapped.get(snapshot), selection]));
   }
 
+  isSameCellValue(a, b) {
+    if (a === b) return true;
+    if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false;
+    const isArrA = Array.isArray(a);
+    if (isArrA !== Array.isArray(b)) return false;
+    if (isArrA) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (!this.isSameCellValue(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    let countA = 0;
+    for (const key in a) {
+      if (!Object.hasOwn(a, key) || a[key] === undefined) continue;
+      countA++;
+      if (!Object.hasOwn(b, key) || !this.isSameCellValue(a[key], b[key])) return false;
+    }
+    let countB = 0;
+    for (const key in b) {
+      if (!Object.hasOwn(b, key) || b[key] === undefined) continue;
+      countB++;
+    }
+    return countA === countB;
+  }
+
   mergeCloudRows(base, local, remote, { readOnly = false } = {}) {
     if (!base || base.length === 0) return local;
     // Search only reads the result. Copy a row on change instead of cloning
     // every historical cell and its formatting for each query/keystroke.
     const merged = readOnly ? (remote || []).slice() : JSON.parse(JSON.stringify(remote || []));
     const maxLen = Math.max(local.length, merged.length, base.length);
+    const noteMetadata = ["_textColors", "_textStyles", "_richText", "_formatRevisions"];
     for (let i = 0; i < maxLen; i++) {
       const before = base[i] || {}, after = local[i] || {};
       merged[i] ||= {};
       let copied = !readOnly;
       const noteEdited = after._historyNoteRevision && after._historyNoteRevision !== before._historyNoteRevision;
-      const noteMetadata = ["_textColors", "_textStyles", "_richText", "_formatRevisions"];
-      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-        if (before[key] === after[key] || JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
+      const applyKeyDiff = (key) => {
+        if (this.isSameCellValue(before[key], after[key])) return;
         if (!copied) { merged[i] = { ...merged[i] }; copied = true; }
         if (noteEdited && noteMetadata.includes(key)) {
           // History edits own one cell, not other columns' remote formatting.
+          const beforeMap = before[key] || {}, afterMap = after[key] || {};
           const map = { ...merged[i][key] };
-          for (const column of new Set([...Object.keys(before[key] || {}), ...Object.keys(after[key] || {})])) {
-            if (JSON.stringify(before[key]?.[column]) === JSON.stringify(after[key]?.[column])) continue;
-            if (after[key] && column in after[key]) map[column] = after[key][column]; else delete map[column];
+          for (const column in beforeMap) {
+            if (!Object.hasOwn(beforeMap, column)) continue;
+            if (this.isSameCellValue(beforeMap[column], afterMap[column])) continue;
+            if (after[key] && Object.hasOwn(afterMap, column)) map[column] = afterMap[column]; else delete map[column];
+          }
+          for (const column in afterMap) {
+            if (!Object.hasOwn(afterMap, column) || Object.hasOwn(beforeMap, column)) continue;
+            if (this.isSameCellValue(beforeMap[column], afterMap[column])) continue;
+            map[column] = afterMap[column];
           }
           merged[i][key] = map;
-          continue;
+          return;
         }
         if (key in after) merged[i][key] = after[key]; else delete merged[i][key];
+      };
+      for (const key in before) {
+        if (Object.hasOwn(before, key)) applyKeyDiff(key);
+      }
+      for (const key in after) {
+        if (Object.hasOwn(after, key) && !Object.hasOwn(before, key)) applyKeyDiff(key);
       }
       if (noteEdited) {
         if (!copied) merged[i] = { ...merged[i] };
@@ -616,6 +655,7 @@ class PTCloudSync {
     if (await this.syncStateDisk(key) !== backup) throw new Error('로컬 기록 보존 검증 실패');
     if (!canRestore()) return;
     this.dataStore[date] = JSON.parse(JSON.stringify(record.rows_data));
+    this.markRecordStoreDateDirty?.(date);
     this.invalidateAutocompleteHistory();
     this.invalidateManualDateDeletion(date);
     this.syncBaselines.set(date, JSON.parse(JSON.stringify(record.rows_data)));
@@ -690,8 +730,11 @@ class PTCloudSync {
         }
         latest.length = rebased.length;
         this.dataStore[dateStr] = latest;
+        this.markRecordStoreDateDirty?.(dateStr);
         if (dateStr !== this.currentDate) this.invalidateAutocompleteHistory();
-        if (JSON.stringify(latest) !== latestText) this.rebaseEditHistoryAfterSync(dateStr, JSON.parse(latestText));
+        const latestAfterRebase = JSON.stringify(latest);
+        const rebasedChanged = latestAfterRebase !== latestText;
+        if (rebasedChanged) this.rebaseEditHistoryAfterSync(dateStr, JSON.parse(latestText));
         // A history edit can finish syncing before the next search refresh.
         // Keep that search snapshot aligned with its new merge baseline.
         this.cloudSearchHistory ||= {};
@@ -700,16 +743,15 @@ class PTCloudSync {
         this.searchHistoryVersions[dateStr] = record.updated_at;
         this.syncBaselines.set(dateStr, JSON.parse(JSON.stringify(rows)));
         this.cloudRecordVersions ||= new Map();
-        this.cloudRecordVersions.set(dateStr, { client, version: record.updated_at, snapshot: JSON.stringify(latest) });
-        const mergedSnapshot = JSON.stringify(latest);
+        this.cloudRecordVersions.set(dateStr, { client, version: record.updated_at, snapshot: latestAfterRebase });
         await this.persistSyncBaselines();
-        if (latestText === snapshot && JSON.stringify(this.dataStore[dateStr] || []) === mergedSnapshot) this.pendingSyncDates.delete(dateStr);
+        if (latestText === snapshot && JSON.stringify(this.dataStore[dateStr] || []) === latestAfterRebase) this.pendingSyncDates.delete(dateStr);
         await this.persistDataStore();
         if (manualDeletion && this.manualDateDeletions?.get(dateStr) === manualDeletion) {
           this.invalidateManualDateDeletion(dateStr);
           await this._manualDeletionWrite;
         }
-        if (dateStr === this.currentDate && JSON.stringify(latest) !== latestText && !(this.isCellInteractionActive?.() ?? this.isEditingCell())) {
+        if (dateStr === this.currentDate && rebasedChanged && !(this.isCellInteractionActive?.() ?? this.isEditingCell())) {
           this.renderTable(); this.updateSidebarStats();
         }
         if (dateStr === this.currentDate) this.updateHistoryButtons();
@@ -827,6 +869,7 @@ class PTCloudSync {
           if (baselineChanged) this.syncBaselines.set(dateStr, data.rows_data);
           if (changed) {
             this.dataStore[dateStr] = incoming;
+            this.markRecordStoreDateDirty?.(dateStr);
             if (dateStr !== this.currentDate) this.invalidateAutocompleteHistory();
             else this.getCurrentRows();
             this.rebaseEditHistoryAfterSync(dateStr, JSON.parse(localAtRequest));

@@ -76,6 +76,8 @@ class PTHistoryTable {
         this.syncBaselines.set(edit.date, JSON.parse(JSON.stringify(this.cloudSearchHistory[edit.date])));
       }
       this.dataStore[edit.date] = copy;
+      this.markRecordStoreDateDirty?.(edit.date);
+      if (edit.date !== this.currentDate) this.invalidateAutocompleteHistory?.();
       if (edit.date === this.currentDate) {
         const cell = this.elTableBody?.querySelector(`[data-row="${edit.sourceIndex}"][data-col="specialNote"]`);
         if (cell && !cell.querySelector("input")) {

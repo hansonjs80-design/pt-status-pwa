@@ -164,6 +164,7 @@ class PTDocumentTools {
     await this.syncBaselinesReady;
     const restored = Object.fromEntries(validEntries);
     this.dataStore = { ...this.dataStore, ...restored };
+    this.markRecordStoreDateDirty?.();
     this.editHistory.clear();
     this.getCurrentRows();
 

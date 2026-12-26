@@ -436,6 +436,7 @@ class PTApp {
     this.closeGenderDropdown();
     const previousPatients = this.getPatientIdentitySnapshot(this.dataStore[this.currentDate]);
     this.dataStore[this.currentDate] = JSON.parse(history.current);
+    this.markRecordStoreDateDirty?.(this.currentDate);
     this.recordManualDateDeletion(previousPatients);
     this.activeCell = null;
     this.selectedRowIdx = null;

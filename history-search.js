@@ -534,7 +534,7 @@ class PTHistorySearch {
   }
 
   // 교차 날짜 임시 행 제거
-  clearCrossDateRows() {
+  clearCrossDateRows({ skipWidthSync = false } = {}) {
     this.restoreCurrentTableHeader();
     this.historyLayoutObserver?.disconnect();
     this.historyLayoutObserver = null;
@@ -563,7 +563,7 @@ class PTHistorySearch {
       rowEl.style.display = "";
       rowEl.classList.remove("search-origin-row", "history-destination-row");
     });
-    this.syncMainColumnWidths();
+    if (!skipWidthSync) this.syncMainColumnWidths();
   }
 
   // ★ 전체 날짜 검색: Ctrl+F 시 현재 날짜 + 이전 날짜의 매칭 기록을 모두 표시
@@ -757,7 +757,7 @@ class PTHistorySearch {
     this.elBtnClearSearch.style.display = "block";
 
     // 1) 교차 날짜 임시 행 제거
-    this.clearCrossDateRows();
+    this.clearCrossDateRows({ skipWidthSync: true });
     this.elSheetContainer.classList.add("history-search-active");
     this.syncMainColumnWidths();
 
@@ -787,13 +787,19 @@ class PTHistorySearch {
     const isChartQuery = this.isChartNumberQuery(q);
     const cutoffDate = typeof this.getSearchCutoffDate === "function" ? this.getSearchCutoffDate() : null;
     // 성함 후보에 해당하는 검색어는 완전 일치로 찾고, 다른 열의 검색은 기존 방식으로 유지한다.
-    const isNameQuery = Object.values(searchStore).some(rows => Array.isArray(rows) &&
-      rows.some(row => String(row?.name ?? "").trim().toLowerCase().includes(q)));
     const allDates = Object.keys(searchStore).sort(); // 오름차순: 하단에 최근월일
-    allDates.forEach((dateKey) => {
+    const filteredDates = allDates.filter((dateKey) => {
       const includeCurrent = this.includeCurrentDateSearch && dateKey === this.currentDate;
-      if (dateKey >= this.currentDate && !includeCurrent) return;
-      if (cutoffDate && dateKey < cutoffDate && !includeCurrent) return;
+      if (dateKey >= this.currentDate && !includeCurrent) return false;
+      if (cutoffDate && dateKey < cutoffDate && !includeCurrent) return false;
+      return true;
+    });
+    const isNameQuery = !isChartQuery && filteredDates.some(dateKey => {
+      const dateRows = searchStore[dateKey];
+      return Array.isArray(dateRows) && dateRows.some(row => String(row?.name ?? "").trim().toLowerCase().includes(q));
+    });
+    filteredDates.forEach((dateKey) => {
+      const includeCurrent = this.includeCurrentDateSearch && dateKey === this.currentDate;
       const dateRows = searchStore[dateKey] || [];
       dateRows.forEach((row, sourceRowIdx) => {
         if (!row.name && !row.chartNo && !row.part && !row.prescription) return;

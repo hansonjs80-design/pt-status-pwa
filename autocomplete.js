@@ -8,6 +8,7 @@ class PTAutocomplete {
 
   invalidateAutocompleteHistory() {
     this.autocompleteHistoryGeneration = (this.autocompleteHistoryGeneration || 0) + 1;
+    this._autocompleteHistoryCache = null;
   }
 
   getAutocompleteSearchSnapshot() {
@@ -19,7 +20,36 @@ class PTAutocomplete {
     if (previous && previous.local === this.dataStore && previous.remote === this.cloudSearchHistory &&
         previous.date === this.currentDate && previous.rows === rows && previous.generation === generation) return previous;
     const store = this.getSearchDataStore();
-    const snapshot = { store, dates: Object.keys(store).sort().reverse(), values: new Map(), sources: new Map(),
+    const dates = Object.keys(store).sort().reverse();
+    const cache = this._autocompleteHistoryCache;
+    let values, sources, formatVariants;
+    if (cache &&
+        cache.local === this.dataStore &&
+        cache.remote === this.cloudSearchHistory &&
+        cache.date === this.currentDate &&
+        cache.generation === generation &&
+        cache.dates.length === dates.length &&
+        cache.dates.every((d, i) => d === dates[i] && (d === this.currentDate || cache.store[d] === store[d]))) {
+      values = cache.values;
+      sources = cache.sources;
+      formatVariants = cache.formatVariants;
+    } else {
+      values = new Map();
+      sources = new Map();
+      formatVariants = new Map();
+      this._autocompleteHistoryCache = {
+        store,
+        dates,
+        values,
+        sources,
+        formatVariants,
+        local: this.dataStore,
+        remote: this.cloudSearchHistory,
+        date: this.currentDate,
+        generation
+      };
+    }
+    const snapshot = { store, dates, values, sources, formatVariants,
       local: this.dataStore, remote: this.cloudSearchHistory, date: this.currentDate, rows, generation };
     if (editing) input.autocompleteSearchSnapshot = snapshot;
     return snapshot;

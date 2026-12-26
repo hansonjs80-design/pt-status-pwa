@@ -225,6 +225,7 @@ class PTCellPickers {
     const menu = document.createElement("div");
     menu.className = "gender-picker-menu";
     menu.id = "genderPickerMenu";
+    menu.addEventListener("mousedown", (e) => e.preventDefault());
 
     const items = [
       { val: "M", text: "M (남)", cls: "item-m" },
@@ -346,6 +347,20 @@ class PTCellPickers {
     const existing = typeof document !== "undefined" ? document.getElementById?.("genderPickerMenu") : null;
     if (existing) {
       existing.remove();
+    }
+    if (hadPicker &&
+        typeof document !== "undefined" &&
+        (!document.activeElement || document.activeElement === document.body) &&
+        document.hasFocus?.() !== false &&
+        document.visibilityState !== "hidden" &&
+        !this._recordsRestorePending &&
+        !this.isBlockingModalOpen?.() &&
+        !this.isSearchDialogOpen?.()) {
+      if (this.activeCell || this.crossDateSelection) {
+        this.focusSelectedCellEditor?.();
+      } else if (this.selectedRowRange || this.selectedColumnRange || this.selectedRange || this.selectedCellSet) {
+        this.elSheetContainer?.focus?.({ preventScroll: true });
+      }
     }
     if (hadPicker && this.cloudPullDeferred && !this.pendingSyncDates?.has(this.currentDate)) {
       this.cloudPullDeferred = false;

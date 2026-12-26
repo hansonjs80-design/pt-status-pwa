@@ -202,6 +202,8 @@ class PTSheetActions {
       }
       this.elSheetContainer?.focus?.({ preventScroll: true });
       this.showSaveIndicator("클립보드에 복사됨");
+    } else if (editor) {
+      this.elSheetContainer?.focus?.({ preventScroll: true });
     }
   }
 
@@ -293,6 +295,7 @@ class PTSheetActions {
     if (typeof document !== "undefined" &&
         (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput)) {
       document.activeElement?.blur?.();
+      this.elSheetContainer?.focus?.({ preventScroll: true });
     }
     const target = this.capturePasteTarget();
     this._pendingClipboardRead = target;
@@ -311,6 +314,7 @@ class PTSheetActions {
     if (typeof document !== "undefined" &&
         (document.activeElement?.matches?.(".cell-input-element") || document.activeElement === this.elFormulaInput)) {
       document.activeElement?.blur?.();
+      this.elSheetContainer?.focus?.({ preventScroll: true });
     }
     if (!text) {
       this.showSaveIndicator("붙여넣을 데이터가 없습니다.", true);
